@@ -94,6 +94,14 @@ android {
         versionCode = 18
         versionName = "0.9.0"
         resourceConfigurations += setOf("en", "de", "es", "fr", "ja", "pt")
+        // Fork releases (MikolajQ/OpenLumen, branch miq) are numbered from
+        // the command line so upstream's own numbers stay untouched above:
+        // -Popenlumen.forkBuild=N gives versionCode upstream*1000+N and a
+        // "-miqN" name. Without it the build is numbered exactly as upstream.
+        providers.gradleProperty("openlumen.forkBuild").orNull?.toInt()?.let { n ->
+            versionCode = versionCode!! * 1000 + n
+            versionName = "$versionName-miq$n"
+        }
     }
 
     androidResources {
