@@ -836,6 +836,34 @@ fun ScheduleScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // The short fade first: it applies to every change, and the
+                // schedule transition below can only make a schedule change
+                // slower than it.
+                Text(
+                    stringResource(R.string.fade_duration_title),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    stringResource(R.string.fade_duration_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val fadeOptions = listOf(
+                    0L to stringResource(R.string.transition_instant),
+                    500L to stringResource(R.string.fade_half_second),
+                    1_000L to stringResource(R.string.fade_1s),
+                    2_000L to stringResource(R.string.fade_2s),
+                    3_000L to stringResource(R.string.fade_3s)
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    fadeOptions.forEach { (durationMs, label) ->
+                        LumenFilterChip(
+                            selected = prefs.fadeDurationMs == durationMs,
+                            onClick = { vm.setFadeDuration(durationMs) }
+                        ) { Text(label) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 Text(
                     stringResource(R.string.transition_duration_title),
                     style = MaterialTheme.typography.titleSmall
@@ -887,7 +915,7 @@ fun ScheduleScreen(
                             prefs.transitionDurationMs,
                             customChosen
                         ),
-                        label = stringResource(transitionPresetLabelRes(durationMs)),
+                        label = stringResource(transitionPresetLabelRes(durationMs, prefs.fadeDurationMs)),
                         onClick = {
                             customChosen = false
                             vm.setTransitionDuration(durationMs)
@@ -1223,8 +1251,9 @@ internal val TRANSITION_PRESET_DURATIONS_MS: List<Long> = listOf(
     30L * 60_000L
 )
 
-internal fun transitionPresetLabelRes(durationMs: Long): Int = when (durationMs) {
-    0L -> R.string.transition_instant
+internal fun transitionPresetLabelRes(durationMs: Long, fadeDurationMs: Long = 0L): Int = when (durationMs) {
+    // With a fade set, a schedule change without a transition still fades.
+    0L -> if (fadeDurationMs > 0L) R.string.transition_same_as_fade else R.string.transition_instant
     30_000L -> R.string.transition_30s
     60_000L -> R.string.transition_1m
     3L * 60_000L -> R.string.transition_3m
