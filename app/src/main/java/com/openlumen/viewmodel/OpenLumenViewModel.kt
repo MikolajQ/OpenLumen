@@ -8,8 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.openlumen.PresetKeyResolver
 import com.openlumen.R
+import com.openlumen.diagnostics.DiagnosticsLog
 import com.openlumen.diagnostics.DriverReport
 import com.openlumen.engine.DriverProbe
+import com.openlumen.location.ZoneChangeNotice
 import com.openlumen.prefs.EngineKindDto
 import com.openlumen.prefs.ImportSummary
 import com.openlumen.prefs.NamedProfile
@@ -26,8 +28,14 @@ import com.openlumen.schedule.isValidSolarLocation
 import com.openlumen.service.EngineController
 import com.openlumen.service.LumenService
 import com.openlumen.service.LumenServiceStarter
+import com.openlumen.shizuku.AppSaturation
+import com.openlumen.shizuku.AppSaturationList
+import com.openlumen.shizuku.AppSaturationOutcome
+import com.openlumen.shizuku.ShizukuGrant
+import com.openlumen.shizuku.ShizukuGrantOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,9 +43,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.ZoneId
 import javax.inject.Inject
 
 @HiltViewModel
@@ -45,7 +56,9 @@ class OpenLumenViewModel @Inject constructor(
     application: Application,
     private val prefs: PreferencesStore,
     private val probe: DriverProbe,
-    private val lightSensor: LightSensorAdapter
+    private val lightSensor: LightSensorAdapter,
+    private val shizukuGrant: ShizukuGrant,
+    private val appSaturationControl: AppSaturation
 ) : AndroidViewModel(application), OpenLumenScreenModel {
 
     private val tag = "OpenLumen/ViewModel"
@@ -169,15 +182,7 @@ class OpenLumenViewModel @Inject constructor(
     }
 
     override fun setScheduleMode(mode: ScheduleModeDto) = viewModelScope.launch {
-        prefs.update { current ->
-            if (mode == ScheduleModeDto.Solar &&
-                !isValidSolarLocation(current.schedule.latitude, current.schedule.longitude)
-            ) {
-                current
-            } else {
-                current.copy(schedule = current.schedule.copy(mode = mode))
-            }
-        }
+        prefs.update { it.withScheduleMode(mode) }
     }
 
     override fun setScheduleTimes(startH: Int, startM: Int, endH: Int, endM: Int) = viewModelScope.launch {
@@ -188,17 +193,30 @@ class OpenLumenViewModel @Inject constructor(
         }
     }
 
-    override fun setLocation(lat: Double, lng: Double, solarTimezone: String?) = viewModelScope.launch {
+    override fun saveLocation(
+        lat: Double,
+        lng: Double,
+        solarTimezone: String?,
+        autoLocation: Boolean,
+        selectSolar: Boolean
+    ) = viewModelScope.launch {
         if (!isValidSolarLocation(lat, lng)) return@launch
+        val now = System.currentTimeMillis()
+        val deviceZone = ZoneId.systemDefault().id
         prefs.update {
-            it.copy(
-                schedule = it.schedule.copy(
-                    latitude = lat,
-                    longitude = lng,
-                    solarTimezone = solarTimezone
-                )
+            it.withSolarLocation(
+                lat = lat,
+                lng = lng,
+                solarTimezone = solarTimezone,
+                selectSolar = selectSolar,
+                autoLocation = autoLocation,
+                nowMs = now,
+                deviceZoneId = deviceZone
             )
         }
+        // The saved location now carries the device zone, so a "timezone
+        // changed" notice from an earlier hop no longer applies.
+        ZoneChangeNotice.cancel(getApplication())
     }
 
     override fun setEngine(kind: EngineKindDto) = viewModelScope.launch {
@@ -229,8 +247,16 @@ class OpenLumenViewModel @Inject constructor(
     }
 
     /** AMOLED true-black clamp (C66). Off by default; safe no-op on LCD. */
+    override fun setGrayscale(enabled: Boolean) = viewModelScope.launch {
+        prefs.update { it.copy(grayscale = enabled) }
+    }
+
     override fun setAmoledBlackClamp(enabled: Boolean) = viewModelScope.launch {
         prefs.update { it.copy(amoledBlackClamp = enabled) }
+    }
+
+    override fun dismissSecureRowsReleased() = viewModelScope.launch {
+        prefs.update { it.copy(secureRowsReleased = emptyList()) }
     }
 
     /** Contrast multiplier (C64). 1.0 = identity. */
@@ -304,6 +330,10 @@ class OpenLumenViewModel @Inject constructor(
         }
     }
 
+    override fun setDayFilter(enabled: Boolean, kelvin: Int, dim: Float) = viewModelScope.launch {
+        prefs.update { it.withDayFilter(enabled, kelvin, dim) }
+    }
+
     override fun setScheduleOffsets(sunsetMin: Int, sunriseMin: Int) = viewModelScope.launch {
         prefs.update {
             it.copy(schedule = it.schedule.copy(
@@ -366,6 +396,21 @@ class OpenLumenViewModel @Inject constructor(
         // Keep repeated taps single-flight at the UI boundary. DriverProbe
         // also serializes this generation with service-side resolution.
         if (!probeMutex.tryLock()) return@launch
+        probeHoldingLock()
+    }
+
+    /**
+     * Probe after a permission change. A probe already in flight started
+     * before the change and would publish stale results, so this waits it out
+     * and runs again instead of dropping out the way a repeated tap does.
+     */
+    private suspend fun probeAfterGrant() {
+        probeMutex.lock()
+        probeHoldingLock()
+    }
+
+    /** The probe itself. The caller holds [probeMutex]; this releases it. */
+    private suspend fun probeHoldingLock() {
         _probesRefreshing.value = true
         _probeError.value = null
         try {
@@ -411,7 +456,114 @@ class OpenLumenViewModel @Inject constructor(
      * pulled from the Android `Context`. No I/O.
      */
     override fun buildDriverReport(): String =
-        DriverReport.build(getApplication(), state.value, _probes.value)
+        DriverReport.build(getApplication(), state.value, _probes.value, shizukuGrant.snapshot())
+
+    private val shizukuGranting = MutableStateFlow(false)
+    private val shizukuAttempt = MutableStateFlow<ShizukuAttempt?>(null)
+    override val shizuku: StateFlow<ShizukuUiState> =
+        combine(shizukuGrant.state, shizukuGranting, shizukuAttempt) { state, granting, attempt ->
+            ShizukuUiState(state = state, granting = granting, outcome = attempt?.keptIn(state)?.outcome)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, ShizukuUiState(shizukuGrant.state.value))
+
+    init {
+        // Forget an attempt once Shizuku moves on, so it does not come back
+        // when Shizuku returns to the state it ended in.
+        viewModelScope.launch {
+            shizukuGrant.state.collect { now -> shizukuAttempt.update { it?.keptIn(now) } }
+        }
+    }
+
+    override fun grantWithShizuku() = viewModelScope.launch {
+        // Single-flight: a second tap while Shizuku's prompt is up would ask twice.
+        if (!shizukuGranting.compareAndSet(expect = false, update = true)) return@launch
+        shizukuAttempt.value = null
+        try {
+            val outcome = shizukuGrant.grant()
+            DiagnosticsLog.log(
+                getApplication(),
+                if (outcome == ShizukuGrantOutcome.Granted) DiagnosticsLog.Level.INFO else DiagnosticsLog.Level.WARN,
+                DiagnosticsLog.Category.ENGINE,
+                "Shizuku grant of WRITE_SECURE_SETTINGS: ${describe(outcome)}"
+            )
+            // The System Night Light driver's availability turns on this
+            // permission; show the result without asking for a refresh.
+            if (outcome == ShizukuGrantOutcome.Granted) probeAfterGrant()
+            shizukuAttempt.value = ShizukuAttempt(outcome, shizukuGrant.state.value)
+        } finally {
+            shizukuGranting.value = false
+        }
+    }
+
+    override fun refreshShizuku() {
+        shizukuGrant.refresh()
+        // The screen calls this on every return to the front, including one
+        // that left Shizuku's prompt open behind it.
+        viewModelScope.launch { shizukuGrant.stopWaitingIfUnanswered() }
+    }
+
+    override fun consumeShizukuOutcome() {
+        shizukuAttempt.value = null
+    }
+
+    private fun describe(outcome: ShizukuGrantOutcome): String = when (outcome) {
+        ShizukuGrantOutcome.Granted -> "granted"
+        ShizukuGrantOutcome.PermissionRefused -> "OpenLumen was denied in Shizuku"
+        is ShizukuGrantOutcome.NotReady -> "not ready (${outcome.state.reportLabel})"
+        is ShizukuGrantOutcome.Failed -> "failed: ${outcome.detail}"
+    }
+
+    // C287: per-app saturation. One change at a time, so a slider dragged
+    // across several stops lands on the last one it was let go at.
+    private val appSaturationMutex = Mutex()
+    private val appSaturationBusy = MutableStateFlow(false)
+    private val appSaturationProblem = MutableStateFlow<AppSaturationOutcome?>(null)
+    override val appSaturation: StateFlow<AppSaturationUiState> =
+        combine(appSaturationBusy, appSaturationProblem) { busy, problem ->
+            AppSaturationUiState(supported = appSaturationControl.supported, busy = busy, problem = problem)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            AppSaturationUiState(supported = appSaturationControl.supported)
+        )
+
+    override fun setAppSaturation(packageName: String, level: Int) =
+        changeAppSaturation(packageName, level.coerceIn(0, Preferences.APP_SATURATION_FULL), removal = false)
+
+    override fun removeAppSaturation(packageName: String) =
+        changeAppSaturation(packageName, Preferences.APP_SATURATION_FULL, removal = true)
+
+    /** The save rules are [AppSaturationList]'s. */
+    private fun changeAppSaturation(packageName: String, level: Int, removal: Boolean) =
+        viewModelScope.launch {
+            appSaturationMutex.withLock {
+                val saved = prefs.flow.first().appSaturation
+                if (!AppSaturationList.accepts(saved, packageName, removal, Preferences.APP_SATURATION_MAX_APPS)) {
+                    return@withLock
+                }
+                appSaturationBusy.value = true
+                try {
+                    // Shizuku's own prompt, the first time; a no-op after that.
+                    shizukuGrant.allow()
+                    val outcome = appSaturationControl.set(packageName, level)
+                    val forget = removal && AppSaturationList.forgetsWithoutShizuku(outcome)
+                    DiagnosticsLog.log(
+                        getApplication(),
+                        if (outcome == AppSaturationOutcome.Applied) DiagnosticsLog.Level.INFO else DiagnosticsLog.Level.WARN,
+                        DiagnosticsLog.Category.ENGINE,
+                        "Per-app saturation ${if (removal) "removal" else level.toString()} for $packageName: $outcome" +
+                            if (forget) "; taken off the list, the system drops it at the next restart" else ""
+                    )
+                    appSaturationProblem.value = outcome.takeIf { it != AppSaturationOutcome.Applied && !forget }
+                    prefs.update { current ->
+                        AppSaturationList.after(current.appSaturation, packageName, level, removal, outcome)
+                            ?.let { current.copy(appSaturation = it) }
+                            ?: current
+                    }
+                } finally {
+                    appSaturationBusy.value = false
+                }
+            }
+        }
 
     private val _exportResult = MutableStateFlow<String?>(null)
     override val exportResult: StateFlow<String?> = _exportResult.asStateFlow()

@@ -13,6 +13,7 @@ import com.openlumen.engine.engines.SecureSettingsEngine
 import com.openlumen.engine.engines.SurfaceFlingerEngine
 import com.openlumen.prefs.Preferences
 import com.openlumen.service.ExactAlarmAccess
+import com.openlumen.shizuku.ShizukuSnapshot
 import java.lang.reflect.InvocationTargetException
 import java.time.Instant
 
@@ -32,14 +33,19 @@ import java.time.Instant
 object DriverReport {
 
     /** Bump when the layout changes so we can spot stale-format reports. */
-    private const val REPORT_VERSION = 2
+    private const val REPORT_VERSION = 3
     private const val QUERY_ADVANCED_PROTECTION_MODE =
         "android.permission.QUERY_ADVANCED_PROTECTION_MODE"
 
+    /**
+     * @param shizuku what Shizuku reported (C254), or null when the caller
+     *   did not check, which the report says rather than guessing.
+     */
     fun build(
         context: Context,
         prefs: Preferences,
-        probes: List<DriverProbe.Probe>
+        probes: List<DriverProbe.Probe>,
+        shizuku: ShizukuSnapshot? = null
     ): String = buildString {
         appendHeader()
         appendApp(context)
@@ -47,6 +53,7 @@ object DriverReport {
         appendPermissions(context)
         appendAdvancedProtection(context)
         appendRootManagers(context)
+        appendShizuku(shizuku)
         appendProbes(probes)
         appendConfig(prefs)
         appendDiagnostics(context)
@@ -74,6 +81,31 @@ object DriverReport {
             appendLine("none detected")
         } else {
             installed.forEach { appendLine("${it.name}: ${it.packageName}") }
+        }
+        appendLine()
+    }
+
+    /**
+     * Shizuku, the on-device route to WRITE_SECURE_SETTINGS (C254). Added in
+     * report v3. The uid says how the server was started: 2000 is adb
+     * (wireless debugging or a computer), 0 is root.
+     */
+    private fun StringBuilder.appendShizuku(shizuku: ShizukuSnapshot?) {
+        appendLine("Shizuku")
+        appendLine("---")
+        if (shizuku == null) {
+            appendLine("State: not checked")
+        } else {
+            appendLine("State: ${shizuku.state.reportLabel}")
+            shizuku.serverUid?.let { uid ->
+                val how = when (uid) {
+                    0 -> " (root)"
+                    2000 -> " (adb)"
+                    else -> ""
+                }
+                appendLine("Server uid: $uid$how")
+            }
+            shizuku.serverVersion?.let { appendLine("Server API: $it") }
         }
         appendLine()
     }
@@ -199,22 +231,37 @@ object DriverReport {
                             appendLine("    kcal sysfs: $it")
                         }
                     }
-                    is SecureSettingsEngine -> {
-                        // C251: record which secure keys this device actually
-                        // honoured. Night Light alone and Night Light plus
-                        // Extra Dim are different capability states, and only
-                        // the second reaches below the minimum backlight.
-                        val accepted = e.acceptedKeys
-                        appendLine(
-                            "    secure keys accepted: " +
-                                if (accepted.isEmpty()) "(none)" else accepted.joinToString()
-                        )
-                    }
+                    is SecureSettingsEngine -> secureSettingsLines(
+                        accepted = e.acceptedKeys,
+                        withoutNightLight = e.probedWithoutNightLight,
+                        nightLightRange = e.nightLightRange
+                    ).forEach { appendLine(it) }
                     else -> Unit
                 }
             }
         }
         appendLine()
+    }
+
+    /**
+     * The System Night Light driver's lines, kept apart from the probe so a
+     * test can hand it a probed state.
+     *
+     * C251: which secure keys this device actually honoured. Night Light alone
+     * and Night Light plus Extra Dim are different capability states, and only
+     * the second reaches below the minimum backlight.
+     *
+     * C364: the range the system clamps every temperature into, so a report
+     * explains a preset that came out warmer or cooler than it should.
+     */
+    internal fun secureSettingsLines(
+        accepted: List<String>,
+        withoutNightLight: Boolean,
+        nightLightRange: IntRange?
+    ): List<String> = buildList {
+        add("    secure keys accepted: " + if (accepted.isEmpty()) "(none)" else accepted.joinToString())
+        if (withoutNightLight) add("    night light: not on this device")
+        nightLightRange?.let { add("    night light range: ${it.first}-${it.last} K") }
     }
 
     private fun StringBuilder.appendConfig(prefs: Preferences) {
@@ -231,6 +278,9 @@ object DriverReport {
         }
         appendLine("Solar location: $coords")
         appendLine("Light sensor trigger: ${prefs.lightSensorEnabled}")
+        // A count only: the report gets pasted into public issues, and the
+        // package names would list apps the user has installed (C287).
+        appendLine("Per-app saturation: ${prefs.appSaturation.size} app(s)")
         appendLine()
     }
 

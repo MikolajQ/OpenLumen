@@ -8,24 +8,33 @@ import android.os.StrictMode
 import android.os.UserManager
 import android.util.Log
 import androidx.work.Configuration
+import com.openlumen.diagnostics.DiagnosticsLog
+import com.openlumen.prefs.PreferencesStore
+import com.openlumen.shizuku.AppSaturation
+import com.openlumen.shizuku.AppSaturationRestorer
+import com.openlumen.shizuku.ShizukuGrant
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
 
 /**
  * Application root. Declared `directBootAware="true"` in the manifest so the
  * Hilt-injected `LockedBootReceiver` and the directBootAware foreground
  * service can construct their dependency graph before the user unlocks the
- * device. That means `onCreate()` may run twice for the same boot — once in
- * device-protected (locked) mode and once in credential-protected (unlocked)
- * mode — so every action here must be idempotent and must not touch
- * credential-protected storage before unlock.
+ * device. A process started that way usually keeps running after unlock, and
+ * `onCreate()` does not run again for it, so everything that needs the user
+ * unlocked goes through [AfterUnlock] instead of a one-time check here.
  *
- * - [CrashLogger] writes to credential-protected `filesDir`, so it's gated
- *   on `isUserUnlocked()`. The locked-boot path stays uninstrumented; any
- *   crash before unlock will fall through to the system handler.
- * - The notification channel is registered defensively: it's only useful
- *   after unlock (the user sees notifications then), and some OEMs throw
- *   from `NotificationManager` calls before unlock. We swallow and retry on
- *   the next Application.onCreate() (post-unlock).
+ * - [CrashLogger] writes to credential-protected `filesDir`, so it waits for
+ *   unlock. A crash before unlock falls through to the system handler.
+ * - The notification channel is only useful after unlock (the user sees
+ *   notifications then), and some OEMs throw from `NotificationManager`
+ *   calls before unlock, so it waits too, and a failure is swallowed: the
+ *   service creates the channel again before it posts.
  */
 @HiltAndroidApp
 class OpenLumenApp : Application(), Configuration.Provider {
@@ -41,13 +50,50 @@ class OpenLumenApp : Application(), Configuration.Provider {
             .setMinimumLoggingLevel(Log.WARN)
             .build()
 
+    // Lazy so a locked-boot onCreate builds none of them: the preferences
+    // live in credential-protected storage.
+    @Inject lateinit var preferences: dagger.Lazy<PreferencesStore>
+    @Inject lateinit var appSaturation: dagger.Lazy<AppSaturation>
+    @Inject lateinit var shizukuGrant: dagger.Lazy<ShizukuGrant>
+
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            Log.w(tag, "Per-app saturation restore stopped: ${error.message}")
+        }
+    )
+
     override fun onCreate() {
         super.onCreate()
         installStrictModeInDebug()
-        if (isUserUnlocked()) {
+        // Waits for unlock when the locked-boot path started this process,
+        // which stays alive past unlock with no second onCreate.
+        AfterUnlock.run(this, ::isUserUnlocked) {
             CrashLogger.install(this)
             registerNotificationChannel()
+            restoreAppSaturation()
         }
+    }
+
+    /**
+     * C287. The system forgets per-app saturation at every restart; put the
+     * saved levels back whenever Shizuku comes up.
+     */
+    private fun restoreAppSaturation() {
+        AppSaturationRestorer(
+            levels = preferences.get().flow.map { it.appSaturation },
+            shizukuState = { shizukuGrant.get().state },
+            saturation = appSaturation.get(),
+            report = { applied, failed ->
+                DiagnosticsLog.log(
+                    this,
+                    if (failed.isEmpty()) DiagnosticsLog.Level.INFO else DiagnosticsLog.Level.WARN,
+                    DiagnosticsLog.Category.ENGINE,
+                    "Per-app saturation restored for $applied app(s)" +
+                        if (failed.isEmpty()) "" else "; not restored: " +
+                            failed.entries.joinToString { (target, outcome) -> "$target ($outcome)" }
+                )
+            }
+        ).start(appScope)
     }
 
     /**

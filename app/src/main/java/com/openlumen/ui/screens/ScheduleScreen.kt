@@ -4,7 +4,9 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -32,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.intl.Locale as ComposeLocale
@@ -45,10 +50,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.openlumen.R
 import com.openlumen.external.ExternalIntentResult
+import com.openlumen.prefs.ScheduleDto
 import com.openlumen.prefs.ScheduleModeDto
 import com.openlumen.schedule.isValidFixedTimeWindow
 import com.openlumen.schedule.isValidSolarLocation
 import com.openlumen.service.ExactAlarmAccess
+import com.openlumen.service.dayFilterTarget
+import com.openlumen.ui.components.nightLightClampFor
 import com.openlumen.ui.components.PreferencesPlaceholder
 import com.openlumen.ui.components.LightSensorCard
 import com.openlumen.ui.components.LumenButton
@@ -88,6 +96,7 @@ fun ScheduleScreen(
 
     val lux by vm.lux.collectAsStateWithLifecycle()
     val lightSensorAvailable by vm.lightSensorAvailable.collectAsStateWithLifecycle()
+    val probes by vm.probes.collectAsStateWithLifecycle()
 
     var canScheduleExactAlarms by remember(ctx, enableSystemActions) {
         mutableStateOf(
@@ -97,6 +106,9 @@ fun ScheduleScreen(
     var showStartPicker by rememberSaveable { mutableStateOf(false) }
     var showEndPicker by rememberSaveable { mutableStateOf(false) }
     var showLocationDialog by rememberSaveable { mutableStateOf(false) }
+    // Set when the dialog was opened from the Solar row with no location yet:
+    // saving it should also select the mode the user tapped.
+    var selectSolarAfterLocation by rememberSaveable { mutableStateOf(false) }
     var showProgressiveEndPicker by rememberSaveable { mutableStateOf(false) }
     var equalFixedTimesError by rememberSaveable { mutableStateOf(false) }
     var exactAlarmSettingsError by rememberSaveable { mutableStateOf(false) }
@@ -164,7 +176,11 @@ fun ScheduleScreen(
             ?.takeIf { prefs.schedule.mode == ScheduleModeDto.Solar }
         val deviceZone = ZoneId.systemDefault()
         val zone = shownZone ?: deviceZone
-        val zoneName = zoneDisplayName(zone, locale, Instant.now())
+        // A preview renders the zone name for a fixed summer day. The real
+        // date picks daylight or standard time, so the screenshot references
+        // flipped twice a year with nothing on the screen having changed.
+        val now = if (LocalInspectionMode.current) PREVIEW_INSTANT else Instant.now()
+        val zoneName = zoneDisplayName(zone, locale, now)
         Text(
             if (shownZone != null) {
                 stringResource(R.string.schedule_solar_timezone, zoneName)
@@ -206,8 +222,15 @@ fun ScheduleScreen(
                     .fillMaxWidth()
                     .selectable(
                         selected = prefs.schedule.mode == mode,
-                        enabled = !solarUnavailable,
-                        onClick = { vm.setScheduleMode(mode) },
+                        onClick = {
+                            when (scheduleModeRowAction(mode, solarLocationValid)) {
+                                ScheduleModeRowAction.RequestLocation -> {
+                                    selectSolarAfterLocation = true
+                                    showLocationDialog = true
+                                }
+                                ScheduleModeRowAction.SelectMode -> vm.setScheduleMode(mode)
+                            }
+                        },
                         role = Role.RadioButton
                     )
             ) {
@@ -223,6 +246,9 @@ fun ScheduleScreen(
                         onClick = null,
                         enabled = !solarUnavailable
                     )
+                    // Without onClick the radio has no padding of its own, so
+                    // its circle touched the first letter of the label.
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             label,
@@ -236,7 +262,7 @@ fun ScheduleScreen(
                         )
                         if (solarUnavailable) {
                             Text(
-                                stringResource(R.string.schedule_solar_location_required_short),
+                                stringResource(R.string.schedule_solar_location_tap_to_set),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
@@ -326,7 +352,11 @@ fun ScheduleScreen(
                                 stringResource(R.string.schedule_set_location)
                             else
                                 stringResource(
-                                    R.string.schedule_location_value,
+                                    if (prefs.schedule.autoLocation) {
+                                        R.string.schedule_location_value_auto
+                                    } else {
+                                        R.string.schedule_location_value
+                                    },
                                     String.format(Locale.ROOT, "%.3f, %.3f", lat, lng)
                                 )
                         )
@@ -336,9 +366,12 @@ fun ScheduleScreen(
                         R.string.schedule_sunset_offset,
                         sunsetOffsetDraft.roundToInt()
                     )
+                    // Each slider here speaks its own label as its value, so
+                    // the visible copy above it stays out of TalkBack's path.
                     Text(
                         sunsetOffsetLabel,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.clearAndSetSemantics {}
                     )
                     Slider(
                         value = sunsetOffsetDraft,
@@ -364,7 +397,8 @@ fun ScheduleScreen(
                     )
                     Text(
                         sunriseOffsetLabel,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.clearAndSetSemantics {}
                     )
                     Slider(
                         value = sunriseOffsetDraft,
@@ -434,8 +468,21 @@ fun ScheduleScreen(
                 )
             ) {
                 Column(Modifier.padding(16.dp)) {
+                    // The whole row is the switch. The switch alone had no
+                    // name, so TalkBack read it as just "Off, switch".
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().toggleable(
+                            value = prefs.schedule.progressiveIntensity,
+                            role = Role.Switch,
+                            onValueChange = { on ->
+                                vm.setProgressiveIntensity(
+                                    enabled = on,
+                                    endHour = prefs.schedule.progressiveEndHour,
+                                    endMinute = prefs.schedule.progressiveEndMinute,
+                                    endIntensity = prefs.schedule.progressiveEndIntensity
+                                )
+                            }
+                        ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -451,14 +498,7 @@ fun ScheduleScreen(
                         }
                         LumenSwitch(
                             checked = prefs.schedule.progressiveIntensity,
-                            onCheckedChange = { on ->
-                                vm.setProgressiveIntensity(
-                                    enabled = on,
-                                    endHour = prefs.schedule.progressiveEndHour,
-                                    endMinute = prefs.schedule.progressiveEndMinute,
-                                    endIntensity = prefs.schedule.progressiveEndIntensity
-                                )
-                            }
+                            onCheckedChange = null
                         )
                     }
                     if (prefs.schedule.progressiveIntensity) {
@@ -485,7 +525,8 @@ fun ScheduleScreen(
                                 R.string.schedule_progressive_end_intensity,
                                 (progressiveEndIntensity * 100).roundToInt()
                             ),
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.clearAndSetSemantics {}
                         )
                         Slider(
                             value = progressiveEndIntensity,
@@ -504,6 +545,116 @@ fun ScheduleScreen(
                                     R.string.schedule_progressive_end_intensity,
                                     (progressiveEndIntensity * 100).roundToInt()
                                 )
+                            ),
+                            colors = lumenSliderColors()
+                        )
+                    }
+                }
+            }
+        }
+
+        // Outside the window the filter used to switch off. The day filter
+        // keeps a lighter temperature there instead, so the evening preset
+        // and the day temperature hand over at the schedule's own boundaries
+        // (the same alarms, nothing new wakes the device).
+        if (
+            prefs.schedule.mode == ScheduleModeDto.Solar ||
+            prefs.schedule.mode == ScheduleModeDto.FixedTime ||
+            prefs.schedule.mode == ScheduleModeDto.UntilNextAlarm
+        ) {
+            var dayKelvin by remember(prefs.schedule.dayKelvin) {
+                mutableFloatStateOf(prefs.schedule.dayKelvin.toFloat())
+            }
+            var dayDim by remember(prefs.schedule.dayDim) {
+                mutableFloatStateOf(prefs.schedule.dayDim)
+            }
+            val saveDay = { enabled: Boolean ->
+                vm.setDayFilter(enabled, dayKelvin.roundToInt(), dayDim)
+            }
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().toggleable(
+                            value = prefs.schedule.dayFilter,
+                            role = Role.Switch,
+                            onValueChange = { on -> saveDay(on) }
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.schedule_day_filter_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                stringResource(R.string.schedule_day_filter_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LumenSwitch(
+                            checked = prefs.schedule.dayFilter,
+                            onCheckedChange = null
+                        )
+                    }
+                    if (prefs.schedule.dayFilter) {
+                        val kelvinLabel = stringResource(
+                            R.string.schedule_day_filter_kelvin,
+                            dayKelvin.roundToInt()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(kelvinLabel, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.clearAndSetSemantics {})
+                        Slider(
+                            value = dayKelvin,
+                            onValueChange = { dayKelvin = (it / 100f).roundToInt() * 100f },
+                            onValueChangeFinished = { saveDay(true) },
+                            valueRange = ScheduleDto.DAY_KELVIN_MIN.toFloat()..ScheduleDto.DAY_KELVIN_MAX.toFloat(),
+                            steps = (ScheduleDto.DAY_KELVIN_MAX - ScheduleDto.DAY_KELVIN_MIN) / 100 - 1,
+                            modifier = Modifier.labeledSliderSemantics(
+                                name = stringResource(R.string.schedule_day_filter_kelvin_name),
+                                valueDescription = kelvinLabel
+                            ),
+                            colors = lumenSliderColors()
+                        )
+                        // C364: the temperature as the slider stands, on the
+                        // driver those settings would run on.
+                        val dayDraft = prefs.copy(
+                            schedule = prefs.schedule.copy(dayKelvin = dayKelvin.roundToInt())
+                        )
+                        dayFilterTarget(dayDraft)
+                            ?.let { nightLightClampFor(dayDraft, probes, it) }
+                            ?.let { clamp ->
+                                Text(
+                                    stringResource(
+                                        R.string.night_light_range_day,
+                                        clamp.range.first,
+                                        clamp.range.last,
+                                        clamp.shownKelvin
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        val dimLabel = stringResource(
+                            R.string.schedule_day_filter_dim,
+                            (dayDim * 100).roundToInt()
+                        )
+                        Text(dimLabel, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.clearAndSetSemantics {})
+                        Slider(
+                            value = dayDim,
+                            onValueChange = { dayDim = it },
+                            onValueChangeFinished = { saveDay(true) },
+                            valueRange = 0f..ScheduleDto.DAY_DIM_MAX,
+                            modifier = Modifier.labeledSliderSemantics(
+                                name = stringResource(R.string.schedule_day_filter_dim_name),
+                                valueDescription = dimLabel
                             ),
                             colors = lumenSliderColors()
                         )
@@ -542,39 +693,91 @@ fun ScheduleScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                val options = listOf(
-                    0L to stringResource(R.string.transition_instant),
-                    30_000L to stringResource(R.string.transition_30s),
-                    5L * 60_000L to stringResource(R.string.transition_5m),
-                    15L * 60_000L to stringResource(R.string.transition_15m),
-                    30L * 60_000L to stringResource(R.string.transition_30m)
-                )
-                options.forEach { (durationMs, label) ->
+                // Stays on Custom for the rest of this visit when the user
+                // picked it, so dragging the slider onto a preset value (both
+                // ends included) does not collapse it under their finger.
+                var customChosen by rememberSaveable { mutableStateOf(false) }
+                val customSelected =
+                    isCustomTransitionSelected(prefs.transitionDurationMs, customChosen)
+                @Composable
+                fun TransitionOption(selected: Boolean, label: String, onClick: () -> Unit) {
+                    // 48dp tall, the size of a tap target. The RadioButton has
+                    // no onClick of its own, so Material does not pad it out,
+                    // and the row was only as tall as its text.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .selectable(
-                                selected = prefs.transitionDurationMs == durationMs,
-                                onClick = { vm.setTransitionDuration(durationMs) },
+                                selected = selected,
+                                onClick = onClick,
                                 role = Role.RadioButton
                             )
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
-                            selected = prefs.transitionDurationMs == durationMs,
+                            selected = selected,
                             onClick = null
                         )
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             label,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (prefs.transitionDurationMs == durationMs) {
-                                FontWeight.SemiBold
-                            } else {
-                                FontWeight.Normal
-                            }
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
+                }
+                TRANSITION_PRESET_DURATIONS_MS.forEach { durationMs ->
+                    TransitionOption(
+                        selected = isTransitionPresetSelected(
+                            durationMs,
+                            prefs.transitionDurationMs,
+                            customChosen
+                        ),
+                        label = stringResource(transitionPresetLabelRes(durationMs)),
+                        onClick = {
+                            customChosen = false
+                            vm.setTransitionDuration(durationMs)
+                        }
+                    )
+                }
+                TransitionOption(
+                    selected = customSelected,
+                    label = stringResource(R.string.transition_custom),
+                    onClick = {
+                        if (!customSelected) {
+                            customChosen = true
+                            vm.setTransitionDuration(CUSTOM_TRANSITION_DEFAULT_MS)
+                        }
+                    }
+                )
+                if (customSelected) {
+                    var customMinutes by remember(prefs.transitionDurationMs) {
+                        mutableFloatStateOf(
+                            customTransitionMinutes(prefs.transitionDurationMs).toFloat()
+                        )
+                    }
+                    val customLabel = stringResource(
+                        R.string.transition_custom_value,
+                        customMinutes.roundToInt()
+                    )
+                    Text(customLabel, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.clearAndSetSemantics {})
+                    Slider(
+                        value = customMinutes,
+                        onValueChange = { customMinutes = it.roundToInt().toFloat() },
+                        onValueChangeFinished = {
+                            vm.setTransitionDuration(customMinutes.roundToInt() * 60_000L)
+                        },
+                        valueRange = 1f..CUSTOM_TRANSITION_MAX_MIN.toFloat(),
+                        steps = CUSTOM_TRANSITION_SLIDER_STEPS,
+                        modifier = Modifier.labeledSliderSemantics(
+                            name = stringResource(R.string.transition_custom_name),
+                            valueDescription = customLabel
+                        ),
+                        colors = lumenSliderColors()
+                    )
                 }
             }
         }
@@ -646,10 +849,22 @@ fun ScheduleScreen(
             initialLat = prefs.schedule.latitude,
             initialLng = prefs.schedule.longitude,
             initialTimezone = prefs.schedule.solarTimezone,
-            onDismiss = { showLocationDialog = false },
-            onSave = { lat, lng, solarTimezone ->
-                vm.setLocation(lat, lng, solarTimezone)
+            initialAutoLocation = prefs.schedule.autoLocation,
+            lastAutoFixAtMs = prefs.schedule.locationFixAtMs,
+            onDismiss = {
                 showLocationDialog = false
+                selectSolarAfterLocation = false
+            },
+            onSave = { lat, lng, solarTimezone, autoLocation ->
+                vm.saveLocation(
+                    lat = lat,
+                    lng = lng,
+                    solarTimezone = solarTimezone,
+                    autoLocation = autoLocation,
+                    selectSolar = selectSolarAfterLocation
+                )
+                showLocationDialog = false
+                selectSolarAfterLocation = false
             }
         )
     }
@@ -739,6 +954,25 @@ internal fun shouldWarnAboutSolarLocation(
     locationValid: Boolean
 ): Boolean = mode == ScheduleModeDto.Solar && !locationValid
 
+/** What tapping a schedule mode row does. */
+internal enum class ScheduleModeRowAction { SelectMode, RequestLocation }
+
+/**
+ * The Solar row stays tappable without a location. The only location button
+ * sits under the solar mode, so disabling the row left a fresh install no way
+ * to enter the first location. The tap opens the location dialog instead, and
+ * saving there selects the solar mode in the same write.
+ */
+internal fun scheduleModeRowAction(
+    mode: ScheduleModeDto,
+    solarLocationValid: Boolean
+): ScheduleModeRowAction =
+    if (mode == ScheduleModeDto.Solar && !solarLocationValid) {
+        ScheduleModeRowAction.RequestLocation
+    } else {
+        ScheduleModeRowAction.SelectMode
+    }
+
 /**
  * A schedule time as this device would write it.
  *
@@ -760,6 +994,8 @@ internal fun formatScheduleTime(
         .format(DateTimeFormatter.ofPattern(pattern, locale))
 }
 
+private val PREVIEW_INSTANT: Instant = Instant.parse("2026-07-01T12:00:00Z")
+
 /**
  * A timezone as a person would name it, e.g. "Eastern Daylight Time" rather
  * than "America/New_York". The id is still shown, underneath, because it is
@@ -772,3 +1008,54 @@ internal fun zoneDisplayName(zone: ZoneId, locale: Locale, now: Instant): String
     val timeZone = TimeZone.getTimeZone(zone)
     return timeZone.getDisplayName(timeZone.inDaylightTime(Date.from(now)), TimeZone.LONG, locale)
 }
+
+/** The transition rows above Custom, in the order shown. */
+internal val TRANSITION_PRESET_DURATIONS_MS: List<Long> = listOf(
+    0L,
+    30_000L,
+    60_000L,
+    3L * 60_000L,
+    5L * 60_000L,
+    15L * 60_000L,
+    30L * 60_000L
+)
+
+internal fun transitionPresetLabelRes(durationMs: Long): Int = when (durationMs) {
+    0L -> R.string.transition_instant
+    30_000L -> R.string.transition_30s
+    60_000L -> R.string.transition_1m
+    3L * 60_000L -> R.string.transition_3m
+    5L * 60_000L -> R.string.transition_5m
+    15L * 60_000L -> R.string.transition_15m
+    30L * 60_000L -> R.string.transition_30m
+    else -> throw IllegalArgumentException("not a transition preset: $durationMs")
+}
+
+/**
+ * Custom is whatever the presets are not, so a stored value that matches none
+ * of them (an import, a hand-edited profile) still selects a row instead of
+ * leaving the group empty. [customChosen] keeps it selected after the user
+ * picked it and slid onto a preset value.
+ */
+internal fun isCustomTransitionSelected(storedMs: Long, customChosen: Boolean): Boolean =
+    customChosen || storedMs !in TRANSITION_PRESET_DURATIONS_MS
+
+internal fun isTransitionPresetSelected(
+    presetMs: Long,
+    storedMs: Long,
+    customChosen: Boolean
+): Boolean = !isCustomTransitionSelected(storedMs, customChosen) && presetMs == storedMs
+
+/** Where Custom starts when picked from a preset: a value no preset holds. */
+internal const val CUSTOM_TRANSITION_DEFAULT_MS = 10L * 60_000L
+
+/** The custom slider's top, in whole minutes: the stored maximum. */
+internal const val CUSTOM_TRANSITION_MAX_MIN =
+    (com.openlumen.prefs.Preferences.TRANSITION_MAX_MS / 60_000L).toInt()
+
+/** Ticks between the ends, so every whole minute from 1 to the top is a stop. */
+internal const val CUSTOM_TRANSITION_SLIDER_STEPS = CUSTOM_TRANSITION_MAX_MIN - 2
+
+/** The slider stop for a stored duration: the nearest whole minute it allows. */
+internal fun customTransitionMinutes(storedMs: Long): Int =
+    (storedMs / 60_000.0).roundToInt().coerceIn(1, CUSTOM_TRANSITION_MAX_MIN)

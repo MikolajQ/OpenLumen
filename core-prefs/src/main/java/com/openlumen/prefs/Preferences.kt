@@ -24,7 +24,8 @@ data class ProfileSnapshot(
     val favoritePresetKeys: List<String>,
     val transitionDurationMs: Long,
     val contrast: Float = 1.0f,
-    val amoledBlackClamp: Boolean = false
+    val amoledBlackClamp: Boolean = false,
+    val grayscale: Boolean = false
 )
 
 @Serializable
@@ -86,7 +87,9 @@ data class MatrixDto(
      * does not depend on core-engine, and so that a mode written by a newer
      * build degrades to none instead of failing the whole decode.
      */
-    val daltonizer: String? = null
+    val daltonizer: String? = null,
+    /** [com.openlumen.engine.LumenMatrix.desaturation]; zero for every stored preset. */
+    val desaturation: Float = 0f
 )
 
 @Serializable
@@ -117,8 +120,44 @@ data class ScheduleDto(
     val progressiveEndMinute: Int = 0,
 
     /** Where the ramp ends. The start is the preset's own intensity. */
-    val progressiveEndIntensity: Float = 1f
-)
+    val progressiveEndIntensity: Float = 1f,
+
+    /**
+     * Refresh [latitude]/[longitude] from coarse device location when the app
+     * is opened. Picking a city or typing coordinates turns it off, so a
+     * manual choice is never overwritten.
+     */
+    val autoLocation: Boolean = false,
+
+    /** When the automatic location was last confirmed; 0 for never. */
+    val locationFixAtMs: Long = 0L,
+
+    /**
+     * The device timezone when the location was saved. A later timezone
+     * change is the one cheap signal that the user travelled; null for a
+     * location saved before this was recorded.
+     */
+    val locationZoneId: String? = null,
+
+    /**
+     * Keep a lighter filter outside the schedule window instead of none, so
+     * the evening preset takes over at the window and [dayKelvin] holds the
+     * rest of the day.
+     *
+     * Off by default and additive with defaults, like the ramp above, so an
+     * existing schedule decodes unchanged.
+     */
+    val dayFilter: Boolean = false,
+    val dayKelvin: Int = DEFAULT_DAY_KELVIN,
+    val dayDim: Float = 0f
+) {
+    companion object {
+        const val DEFAULT_DAY_KELVIN = 4000
+        const val DAY_KELVIN_MIN = 2500
+        const val DAY_KELVIN_MAX = 6500
+        const val DAY_DIM_MAX = 0.95f
+    }
+}
 
 @Serializable
 enum class ScheduleModeDto { AlwaysOn, AlwaysOff, FixedTime, Solar, UntilNextAlarm }
@@ -192,6 +231,16 @@ data class Preferences(
      */
     val contrast: Float = 1.0f,
     /**
+     * Take the screen to gray before the preset's tint, so amber stays amber
+     * with the colour taken out (#32). A modifier on whatever preset is
+     * active rather than a preset of its own, so it can be switched on and
+     * off without losing the tint. Rendered by the SurfaceFlinger driver as a
+     * matrix and by the secure-settings driver as the system's monochromacy
+     * mode under Night Light; the overlay and KCAL cannot take colour out of
+     * the picture and ignore it.
+     */
+    val grayscale: Boolean = false,
+    /**
      * Previous named-preset key, tracked across user-driven preset changes so
      * the "Undo last preset change" action and the in-app
      * [PresetCycle.restorePrevious] can flip back to it. Custom matrices are
@@ -237,7 +286,34 @@ data class Preferences(
      *
      * Only meaningful when [engine] is not [EngineKindDto.Auto].
      */
-    val forcePinnedEngine: Boolean = false
+    val forcePinnedEngine: Boolean = false,
+    /**
+     * `Settings.Secure` rows the secure-settings driver handed back because
+     * something outside OpenLumen changed them while it held them (C346).
+     *
+     * Runtime state, not configuration: it records a thing that happened to
+     * this device, so it is excluded from profile snapshots and from export
+     * like `enabled` is. Non-empty means the Driver tab shows the notice; the
+     * user dismisses it, and enabling the filter again clears it, because the
+     * next apply re-takes whatever rows it needs and the old news would then
+     * be describing a state that no longer exists.
+     *
+     * Holds activation keys only (`night_display_activated`,
+     * `reduce_bright_colors_activated`, `accessibility_display_daltonizer`),
+     * because a temperature moving and its flag moving are the same event to
+     * a reader.
+     */
+    val secureRowsReleased: List<String> = emptyList(),
+    /**
+     * Saturation for apps the user picked, by package name, from 0 (gray) to
+     * 100 (full color) (C287). The system applies it through Shizuku and
+     * forgets it at every restart, so this map is what puts it back.
+     *
+     * Device-local like [secureRowsReleased]: the package names and the
+     * Shizuku that applies them belong to this phone, so an export leaves the
+     * map out and an import keeps the one already here.
+     */
+    val appSaturation: Map<String, Int> = emptyMap()
 ) {
     companion object {
         /**
@@ -301,6 +377,16 @@ data class Preferences(
          */
         const val MAX_PROFILES: Int = 32
 
+        /** Full color for [appSaturation]: the level that leaves an app as it is. */
+        const val APP_SATURATION_FULL: Int = 100
+
+        /**
+         * Most apps [appSaturation] keeps. Each one is a command through
+         * Shizuku at every restart, and a hand-edited blob does not get to
+         * make that list unbounded.
+         */
+        const val APP_SATURATION_MAX_APPS: Int = 32
+
         /**
          * Maximum length of a [NamedProfile.name]. Long enough for "After-
          * dinner reading, dim" and short enough that the profile list fits
@@ -332,7 +418,12 @@ fun Preferences.withFilterEnabled(enabled: Boolean): Preferences {
     return copy(
         enabled = true,
         activePresetKey = restoredPreset,
-        schedule = schedule.activatingForManualOn()
+        schedule = schedule.activatingForManualOn(),
+        // Turning the filter back on is the user answering the notice. The
+        // next apply re-takes whatever rows it needs, so a list of rows given
+        // up before that would be describing a state that no longer holds
+        // (C346).
+        secureRowsReleased = emptyList()
     )
 }
 

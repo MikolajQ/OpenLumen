@@ -12,7 +12,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 
 /**
  * C309. Every migration test built a Preferences object, so nothing ever fed
@@ -21,7 +20,6 @@ import org.robolectric.annotation.Config
  * token redaction on export.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
 class PersistedBlobDecodeTest {
 
     private val context get() = RuntimeEnvironment.getApplication()
@@ -133,6 +131,110 @@ class PersistedBlobDecodeTest {
         runBlocking { store.exportTo(uri) }
 
         assertThat(out.toString(Charsets.UTF_8.name())).contains("\"activePresetKey\": \"night\"")
+    }
+
+    @Test fun `a solar location saved before automatic location decodes as manual`() {
+        // PR #26 added three schedule fields. A blob from an older build has
+        // none of them and has to come back as a manual location with nothing
+        // recorded, so the first zone change after updating does not notify.
+        seed(
+            """{"schemaVersion":3,"schedule":{"mode":"Solar",""" +
+                """"latitude":52.2297,"longitude":21.0122}}"""
+        )
+
+        val schedule = runBlocking { store.flow.first() }.schedule
+
+        assertThat(schedule.mode).isEqualTo(ScheduleModeDto.Solar)
+        assertThat(schedule.latitude).isEqualTo(52.2297)
+        assertThat(schedule.autoLocation).isFalse()
+        assertThat(schedule.locationFixAtMs).isEqualTo(0L)
+        assertThat(schedule.locationZoneId).isNull()
+    }
+
+    @Test fun `automatic location bookkeeping from a hand-edited blob is cleaned`() {
+        seed(
+            """{"schemaVersion":3,"schedule":{"mode":"Solar","latitude":52.2297,""" +
+                """"longitude":21.0122,"autoLocation":true,"locationFixAtMs":-5,""" +
+                """"locationZoneId":"Mars/Olympus"}}"""
+        )
+
+        val schedule = runBlocking { store.flow.first() }.schedule
+
+        assertThat(schedule.autoLocation).isTrue()
+        assertThat(schedule.locationFixAtMs).isEqualTo(0L)
+        assertThat(schedule.locationZoneId).isNull()
+    }
+
+    @Test fun `a schedule saved before the day filter decodes with it off`() {
+        // PR #27 added three more schedule fields. An existing schedule has to
+        // keep switching off outside its window after the update.
+        seed(
+            """{"schemaVersion":3,"schedule":{"mode":"FixedTime","startHour":20,""" +
+                """"startMinute":0,"endHour":7,"endMinute":0}}"""
+        )
+
+        val schedule = runBlocking { store.flow.first() }.schedule
+
+        assertThat(schedule.mode).isEqualTo(ScheduleModeDto.FixedTime)
+        assertThat(schedule.dayFilter).isFalse()
+        assertThat(schedule.dayKelvin).isEqualTo(ScheduleDto.DEFAULT_DAY_KELVIN)
+        assertThat(schedule.dayDim).isEqualTo(0f)
+    }
+
+    @Test fun `day filter values from a hand-edited blob are clamped on read`() {
+        seed(
+            """{"schemaVersion":3,"schedule":{"mode":"FixedTime","startHour":20,""" +
+                """"endHour":7,"dayFilter":true,"dayKelvin":100,"dayDim":7.5}}"""
+        )
+
+        val schedule = runBlocking { store.flow.first() }.schedule
+
+        assertThat(schedule.dayFilter).isTrue()
+        assertThat(schedule.dayKelvin).isEqualTo(ScheduleDto.DAY_KELVIN_MIN)
+        assertThat(schedule.dayDim).isEqualTo(ScheduleDto.DAY_DIM_MAX)
+    }
+
+    @Test fun `an export and import carry the day filter, in a saved profile too`() {
+        val day = ScheduleDto(
+            mode = ScheduleModeDto.FixedTime,
+            startHour = 20,
+            endHour = 7,
+            dayFilter = true,
+            dayKelvin = 5500,
+            dayDim = 0.2f
+        )
+        runBlocking {
+            store.update { current ->
+                Profiles.saveCurrentAs(current.copy(schedule = day), "Workday")
+            }
+        }
+        val out = ByteArrayOutputStream()
+        val exportUri = Uri.parse("content://test/day-export.json")
+        shadowOf(context.contentResolver).registerOutputStream(exportUri, out)
+        runBlocking { store.exportTo(exportUri) }
+
+        // Wipe the live schedule, then bring the file back. The profile entry
+        // is edited out of range on the way to prove imports clamp it.
+        runBlocking { store.update { it.copy(schedule = ScheduleDto(), savedProfiles = emptyList()) } }
+        val exported = out.toString(Charsets.UTF_8.name())
+        val tampered = exported.replaceFirst(
+            Regex("(\"savedProfiles\"[\\s\\S]*?\"dayKelvin\": )5500"),
+            "$199999"
+        )
+        assertThat(tampered).isNotEqualTo(exported)
+        val importUri = Uri.parse("content://test/day-import.json")
+        shadowOf(context.contentResolver)
+            .registerInputStream(importUri, tampered.byteInputStream(Charsets.UTF_8))
+        val result = runBlocking { store.importFrom(importUri) }
+
+        assertThat(result.isSuccess).isTrue()
+        val loaded = runBlocking { store.flow.first() }
+        assertThat(loaded.schedule.dayFilter).isTrue()
+        assertThat(loaded.schedule.dayKelvin).isEqualTo(5500)
+        assertThat(loaded.schedule.dayDim).isEqualTo(0.2f)
+        val profile = loaded.savedProfiles.single { it.name == "Workday" }.snapshot.schedule
+        assertThat(profile.dayFilter).isTrue()
+        assertThat(profile.dayKelvin).isEqualTo(ScheduleDto.DAY_KELVIN_MAX)
     }
 
     @Test fun `a good blob leaves no recovery record`() {

@@ -11,6 +11,7 @@ import com.openlumen.engine.EngineKind
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Presets
 import com.openlumen.engine.engines.OverlayEngine
+import com.openlumen.engine.withGrayscale
 import com.openlumen.prefs.DirectBootState
 import com.openlumen.prefs.EngineKindDto
 import com.openlumen.prefs.Preferences
@@ -33,7 +34,20 @@ internal class EngineController(
     private val prefs: PreferencesStore,
     private val scope: CoroutineScope,
     private val isUserUnlocked: () -> Boolean,
-    private val logTag: String
+    private val logTag: String,
+    /**
+     * Called when the secure-settings driver lets go of a row because the user
+     * or another app changed it (C346). Defaulted so the existing tests, which
+     * exercise the engine ladder rather than the watch, construct unchanged.
+     */
+    private val onSecureRowsReleased: suspend (Map<String, String>) -> Unit = {},
+    /**
+     * True while the system shows the screen in gray by itself (LineageOS
+     * reading mode, or grayscale colour correction). The SurfaceFlinger
+     * driver replaces the matrix that gray lives in, so it has to carry the
+     * gray itself (#32).
+     */
+    private val systemGrayscale: () -> Boolean = { false }
 ) {
     @Volatile private var engine: ColorEngine? = null
     @Volatile private var transitionJob: Job? = null
@@ -41,8 +55,48 @@ internal class EngineController(
     private val rampMutex = Mutex()
     @Volatile private var lastApplied: LumenMatrix? = null
     private val applyGate = ApplyDecisionGate()
-    @Volatile private var cachedAutoKind: EngineKind? = null
+    /**
+     * Auto's last probe. The probe is what is expensive (`su` for the root
+     * drivers), and the choice it feeds also depends on the matrices the
+     * settings ask for (C364), so the probe is kept and the choice is made
+     * again on every resolve. Cleared wherever the old kind cache was.
+     */
+    @Volatile private var cachedAutoProbes: List<DriverProbe.Probe>? = null
     @Volatile private var lastEngineSelection: EngineKindDto? = null
+
+    /**
+     * Whether the overlay was available in the probe Auto last chose from,
+     * kept even when that choice was "nothing" and the filter sat in standby,
+     * which is a fresh install before any permission (C364). Null until Auto
+     * has resolved once. [refreshOverlayChoice] compares against it.
+     */
+    @Volatile private var lastAutoOverlayAnswer: Boolean? = null
+
+    /**
+     * One resolve at a time. The preference collector ([ensureEngineFor]) and
+     * the app's overlay check ([refreshOverlayChoice]) each resolve in their
+     * own coroutine, and a resolve
+     * suspends in the probe: an older answer landing second would switch
+     * back to the driver the other call just left.
+     */
+    private val ensureMutex = Mutex()
+
+    /**
+     * Bumped when every [hardClearOutputs] starts and again when it ends. A
+     * resolve suspends in the probe, so a turn-off can clear everything while
+     * one is in flight; the resolve then sees the generation moved and
+     * installs nothing, rather than putting a driver back on a filter that
+     * was just switched off. The second bump covers a resolve that began
+     * while the clear was still running.
+     */
+    @Volatile private var clearGeneration = 0
+    private val secureWatch = SecureSettingsWatch(context, scope, onSecureRowsReleased)
+
+    /**
+     * Set when a turn-off left the system's own gray on screen rather than
+     * identity (#32), so the shutdown sweep that follows does not wipe it.
+     */
+    @Volatile private var systemGrayHandedBack = false
 
     /**
      * True once the blind root sweep has run with nothing applied since (C325).
@@ -63,9 +117,42 @@ internal class EngineController(
      */
     @Volatile private var rootTransformsSwept = false
 
-    suspend fun ensureEngineFor(prefs: Preferences) {
+    suspend fun ensureEngineFor(prefs: Preferences) = ensureMutex.withLock { ensureEngineForLocked(prefs) }
+
+    /**
+     * Look again at Auto's choice after "display over other apps" may have
+     * been granted or taken away (C364). Auto picks between System Night Light
+     * and the overlay on the overlay's answer, and a grant changes no setting,
+     * so nothing else would make it look.
+     *
+     * Only the overlay is read here. The full probe runs `su` for the root
+     * drivers, so a resolve follows only when the overlay's answer differs
+     * from the one Auto last chose with, and before Auto has chosen at all
+     * this does nothing. Returns true when the resolve changed the driver,
+     * and false when a turn-off cleared the outputs meanwhile, since then the
+     * change was the clear's and there is nothing to apply.
+     */
+    suspend fun refreshOverlayChoice(prefs: Preferences): Boolean = ensureMutex.withLock {
+        if (prefs.engine != EngineKindDto.Auto || lastEngineSelection != EngineKindDto.Auto) {
+            return@withLock false
+        }
+        val last = lastAutoOverlayAnswer ?: return@withLock false
+        val overlay = probe.engineOf(EngineKind.OVERLAY) ?: return@withLock false
+        val now = runCatching { overlay.isAvailable(context) }.getOrDefault(false)
+        if (now == last) return@withLock false
+        val before = engine?.kind
+        val generation = clearGeneration
+        ensureEngineForLocked(prefs)
+        clearGeneration == generation && engine?.kind != before
+    }
+
+    private fun overlayAvailable(probes: List<DriverProbe.Probe>): Boolean =
+        probes.any { it.engine.kind == EngineKind.OVERLAY && it.available }
+
+    private suspend fun ensureEngineForLocked(prefs: Preferences) {
+        val generation = clearGeneration
         if (prefs.engine != lastEngineSelection) {
-            cachedAutoKind = null
+            cachedAutoProbes = null
             lastEngineSelection = prefs.engine
         }
         val want = resolveDesiredEngineKind(prefs)
@@ -86,13 +173,21 @@ internal class EngineController(
                     applyGate.reset()
                 }
             }
-            cachedAutoKind = null
+            cachedAutoProbes = null
             Log.w(logTag, "no available display driver; filter is in standby")
             return
         }
         if (current?.kind == want) return
         cancelTransition()
         applyMutex.withLock {
+            if (clearGeneration != generation) {
+                Log.i(logTag, "outputs were cleared during the resolve; not installing $want")
+                return@withLock
+            }
+            // The outgoing engine is about to be cleared, so whatever it owned
+            // it no longer owns. Waiting for the next apply to notice would
+            // leave an observer registered against a released row.
+            secureWatch.stop()
             current?.let {
                 escalateClearFailure(
                     "engine.clear() during switch",
@@ -112,7 +207,7 @@ internal class EngineController(
                 engine = null
                 lastApplied = null
                 applyGate.reset()
-                cachedAutoKind = null
+                cachedAutoProbes = null
                 return@withLock
             }
             engine = next
@@ -127,10 +222,45 @@ internal class EngineController(
         }
     }
 
-    suspend fun applyIfNeeded(shouldBeActive: Boolean, matrix: LumenMatrix, transitionDurationMs: Long) {
+    /**
+     * [ramp] asks for the transition fade even when the filter stays on, for
+     * the day filter handing over to the evening preset and back: to the gate
+     * that is one active target replacing another, which a slider drag also
+     * is, and a slider drag must not fade.
+     */
+    suspend fun applyIfNeeded(
+        shouldBeActive: Boolean,
+        matrix: LumenMatrix,
+        transitionDurationMs: Long,
+        ramp: Boolean = false
+    ) {
         applyGate.next(shouldBeActive, matrix)?.let { decision ->
-            val rampMs = if (decision.isStateFlip) transitionDurationMs.coerceAtLeast(0L) else 0L
+            val rampMs = if (decision.isStateFlip || ramp) transitionDurationMs.coerceAtLeast(0L) else 0L
             applyMatrix(decision, shouldBeActive, rampMs)
+        }
+    }
+
+    /** The driver currently applying, or null before the first engine is chosen. */
+    fun activeEngineKind(): EngineKind? = engine?.kind
+
+    /**
+     * Put the committed target back after the system has written its own
+     * colour matrix over it (see [SystemColorConflict]).
+     *
+     * [applyIfNeeded] cannot do this: the gate sees the same target it already
+     * committed and drops it as a duplicate. Only the SurfaceFlinger driver is
+     * overwritten this way, and only an active filter is restored; with the
+     * filter off the system's Night Light is what the user asked for. The jump
+     * is immediate because the screen is already showing the wrong colour.
+     */
+    suspend fun reassertAfterSystemOverwrite(): Boolean {
+        if (engine?.kind != EngineKind.SURFACE_FLINGER) return false
+        val target = applyGate.committedActiveTarget() ?: return false
+        return rampMutex.withLock {
+            cancelTransitionLocked()
+            val ok = applyOnce(target)
+            if (ok) applyGate.commit(shouldBeActive = true, matrix = target) else applyGate.reset()
+            ok
         }
     }
 
@@ -150,6 +280,8 @@ internal class EngineController(
     suspend fun hardClearOutputs(reason: String, blunt: Boolean = false) {
         cancelTransition()
         applyMutex.withLock {
+            clearGeneration++
+            val clearedEngine = engine
             engine?.let {
                 reportResult("engine.clear() during hard clear", runCatching {
                     it.clear(context)
@@ -191,10 +323,18 @@ internal class EngineController(
                     )
                 }
                 .onFailure { Log.w(logTag, "root hard clear failed: ${it.message}") }
+            // An emergency reset clears everything on purpose. An ordinary
+            // turn-off only takes the filter away and gives back what the
+            // system was showing underneath it.
+            if (!blunt) handBackSystemGrayscale(clearedEngine)
+            secureWatch.stop()
             engine = null
             lastApplied = null
             applyGate.reset()
-            cachedAutoKind = null
+            cachedAutoProbes = null
+            // Again at the end: a resolve that read the generation while this
+            // clear was still running would otherwise match it and install.
+            clearGeneration++
         }
     }
 
@@ -228,7 +368,7 @@ internal class EngineController(
                 }
                 is EngineResult.Failure -> {
                     Log.w(logTag, "direct-boot apply failed: ${result.message}")
-                    cachedAutoKind = null
+                    cachedAutoProbes = null
                 }
             }
         }
@@ -237,6 +377,7 @@ internal class EngineController(
     fun cancelJobs() {
         transitionJob?.cancel()
         transitionJob = null
+        secureWatch.stop()
     }
 
     /**
@@ -254,7 +395,36 @@ internal class EngineController(
      */
     suspend fun clearActiveEngineForShutdown() {
         val current = engine ?: return
+        secureWatch.stop()
+        if (handBackSystemGrayscale(current)) return
         runCatching { current.clear(context) }
+    }
+
+    /**
+     * Leave the system's own gray on screen when the SurfaceFlinger driver lets
+     * go (#32).
+     *
+     * Clearing the driver's matrix sends identity, and the system does not
+     * re-send the reading-mode or grayscale matrix it had there until that
+     * setting next changes, so turning the filter off on a gray screen used to
+     * bring the colour back. Writing the bare gray instead leaves the screen
+     * the way the system has it; when the user later switches the gray off,
+     * the system writes identity over this itself.
+     */
+    private suspend fun handBackSystemGrayscale(current: ColorEngine?): Boolean {
+        if (current?.kind != EngineKind.SURFACE_FLINGER || !systemGrayscale()) return false
+        val ok = runCatching { current.apply(context, LumenMatrix.IDENTITY.withGrayscale(1f)) }
+            .getOrNull() == EngineResult.Success
+        systemGrayHandedBack = ok
+        if (ok) {
+            DiagnosticsLog.log(
+                context,
+                DiagnosticsLog.Level.INFO,
+                DiagnosticsLog.Category.ENGINE,
+                "turn-off: left the system's grayscale on the SurfaceFlinger matrix"
+            )
+        }
+        return ok
     }
 
     /**
@@ -266,7 +436,7 @@ internal class EngineController(
         // stopSelf() follows a hard clear by milliseconds on the ordinary
         // paths, so this is usually the third identical sweep of one turn-off
         // (C325). It still runs when the service is stopped some other way.
-        if (rootTransformsSwept) return
+        if (rootTransformsSwept || systemGrayHandedBack) return
         runCatching { DisplayEmergencyReset.clearRootTransforms(context = null) }
             .onSuccess { result ->
                 if (result.surfaceFlingerCodes.isNotEmpty() || result.kcalPaths.isNotEmpty()) {
@@ -285,7 +455,7 @@ internal class EngineController(
     }
 
     private suspend fun resolveDesiredEngineKind(prefsSnapshot: Preferences): EngineKind? {
-        if (prefsSnapshot.engine == EngineKindDto.Auto) return resolveAutoEngineKind()
+        if (prefsSnapshot.engine == EngineKindDto.Auto) return resolveAutoEngineKind(prefsSnapshot)
 
         val requested = prefsSnapshot.engine.toEngineKind()
         val requestedAvailable = (
@@ -312,7 +482,7 @@ internal class EngineController(
             return requested
         }
 
-       val fallback = resolveAutoEngineKind()
+       val fallback = resolveAutoEngineKind(prefsSnapshot)
         if (fallback == null) {
             val message = "selected engine ${requested.name} unavailable and no fallback is available"
             Log.w(logTag, message)
@@ -345,8 +515,12 @@ internal class EngineController(
         return fallback
     }
 
-    private suspend fun resolveAutoEngineKind(): EngineKind? =
-        cachedAutoKind ?: probe.pickBest(context)?.kind?.also { cachedAutoKind = it }
+    private suspend fun resolveAutoEngineKind(prefsSnapshot: Preferences): EngineKind? {
+        val probes = cachedAutoProbes?.let { probe.withFreshOverlay(context, it) } ?: probe.probeAll(context)
+        lastAutoOverlayAnswer = overlayAvailable(probes)
+        return DriverProbe.bestAvailableKind(probes, driverTargets(prefsSnapshot))
+            ?.also { cachedAutoProbes = probes }
+    }
 
     private fun EngineKindDto.toEngineKind(): EngineKind = when (this) {
         EngineKindDto.Auto -> EngineKind.OVERLAY
@@ -438,16 +612,31 @@ internal class EngineController(
                 // documented here already (C256, C257), and both leave a
                 // transform the blunt sweep is the only thing that can clear.
                 rootTransformsSwept = false
-                val result = runCatching { current.apply(context, matrix) }
+                systemGrayHandedBack = false
+                // The gate, the ramp and lastApplied all deal in the target
+                // the user chose. Only what reaches the driver carries the
+                // system's gray, so a change to that setting can be picked up
+                // by re-applying the same target.
+                val output = if (current.kind == EngineKind.SURFACE_FLINGER && systemGrayscale()) {
+                    matrix.withGrayscale(1f)
+                } else {
+                    matrix
+                }
+                val result = runCatching { current.apply(context, output) }
                     .getOrElse { EngineResult.Failure(it.message ?: "exception") }
                 when (result) {
                     EngineResult.Success -> {
                         lastApplied = matrix
+                        // After the write, because which rows are owned is
+                        // decided by the apply that just ran: a neutral preset
+                        // hands Night Light back and a session that never dims
+                        // never takes the Extra Dim rows at all.
+                        secureWatch.sync(current)
                         return@withLock true
                     }
                     is EngineResult.Failure -> {
                         Log.w(logTag, "engine.apply() failed: ${result.message}")
-                       cachedAutoKind = null
+                       cachedAutoProbes = null
                         return@withLock false
                     }
                    }
@@ -510,6 +699,10 @@ internal class EngineController(
             return cdm.takeIf { runCatching { it.isAvailable(context) }.getOrDefault(false) }
         }
         return when (engine) {
+            // Root waits for the unlock. Night Light stays ahead of the overlay
+            // here even for a preset outside its range (C364): this restore is
+            // for the lock screen, which an overlay window never covers, so a
+            // clamped tint beats none.
             EngineKindDto.Auto ->
                 probe.probeAll(context)
                     .firstOrNull { it.available && !it.engine.kind.requiresRoot }

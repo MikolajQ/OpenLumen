@@ -3,6 +3,7 @@ package com.openlumen.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -25,7 +26,14 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -34,11 +42,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -46,6 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.openlumen.R
+import com.openlumen.ui.components.BlockedStartUi
 import com.openlumen.ui.screens.AboutScreen
 import com.openlumen.ui.screens.DriverScreen
 import com.openlumen.ui.screens.HomeScreen
@@ -55,7 +72,7 @@ import com.openlumen.ui.theme.OpenLumenTheme
 import com.openlumen.viewmodel.OpenLumenScreenModel
 import androidx.compose.foundation.isSystemInDarkTheme
 
-private sealed class Dest(val route: String, val labelRes: Int, val iconRes: Int) {
+internal sealed class Dest(val route: String, val labelRes: Int, val iconRes: Int) {
     data object Home     : Dest("home",     R.string.nav_home,     R.drawable.ic_nav_home)
     data object Schedule : Dest("schedule", R.string.nav_schedule, R.drawable.ic_nav_schedule)
     data object Presets  : Dest("presets",  R.string.nav_presets,  R.drawable.ic_nav_presets)
@@ -73,12 +90,27 @@ fun OpenLumenRoot(
     screenModel: OpenLumenScreenModel? = null,
     initialRoute: String = Dest.Home.route,
     enableSystemActions: Boolean = true,
-    darkTheme: Boolean? = null
+    darkTheme: Boolean? = null,
+    blockedStart: BlockedStartUi? = null
 ) {
     OpenLumenTheme(darkTheme = darkTheme ?: isSystemInDarkTheme()) {
         val nav = rememberNavController()
         val backStack by nav.currentBackStackEntryAsState()
-        val currentRoute = backStack?.destination?.route
+        // The back stack answers only after the first frame, which left that
+        // frame with no tab marked (C372). Until it does, mark the last
+        // destination, or the start route. The listener runs inside
+        // navigate() and popBackStack(), so the saved route can't trail the
+        // saved back stack when a tap lands just before a rotation.
+        val backStackRoute = backStack?.destination?.route
+        var lastRoute by rememberSaveable { mutableStateOf(initialRoute) }
+        DisposableEffect(nav) {
+            val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+                destination.route?.let { lastRoute = it }
+            }
+            nav.addOnDestinationChangedListener(listener)
+            onDispose { nav.removeOnDestinationChangedListener(listener) }
+        }
+        val currentRoute = backStackRoute ?: lastRoute
         val navigationSuiteType = NavigationSuiteScaffoldDefaults
             .calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
         val onDestinationSelected: (Dest) -> Unit = { dest ->
@@ -87,6 +119,19 @@ fun OpenLumenRoot(
                 launchSingleTop = true
                 restoreState = true
             }
+        }
+        // A tile or widget tapped while the app sat on another tab lands on
+        // Home, where the notice is, the same as a cold launch does. Once per
+        // notice, so a rotation does not pull the user back from a tab they
+        // chose afterwards.
+        val visibleBlockedStartId = blockedStart?.notice?.takeIf { it.visible }?.id
+        var routedBlockedStartId by rememberSaveable { mutableLongStateOf(0L) }
+        LaunchedEffect(visibleBlockedStartId) {
+            if (visibleBlockedStartId == null || visibleBlockedStartId == routedBlockedStartId) {
+                return@LaunchedEffect
+            }
+            routedBlockedStartId = visibleBlockedStartId
+            if (nav.currentDestination?.route != Dest.Home.route) onDestinationSelected(Dest.Home)
         }
 
         if (navigationSuiteType.usesBottomNavigation()) {
@@ -104,6 +149,7 @@ fun OpenLumenRoot(
                     startRoute = initialRoute,
                     screenModel = screenModel,
                     enableSystemActions = enableSystemActions,
+                    blockedStart = blockedStart,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -112,34 +158,55 @@ fun OpenLumenRoot(
                 )
             }
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-            ) {
-                LumenNavigationRail(
-                    currentRoute = currentRoute,
-                    onDestinationSelected = onDestinationSelected
-                )
+            LumenRailLayout(
+                currentRoute = currentRoute,
+                onDestinationSelected = onDestinationSelected
+            ) { modifier ->
                 OpenLumenNavHost(
                     nav = nav,
                     startRoute = initialRoute,
                     screenModel = screenModel,
                     enableSystemActions = enableSystemActions,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .background(MaterialTheme.colorScheme.background)
+                    blockedStart = blockedStart,
+                    modifier = modifier
                 )
             }
         }
     }
 }
 
+/** The tablet layout: the rail on the start side and the screen beside it, in [content]'s modifier. */
 @Composable
-private fun LumenBottomNavigation(
+internal fun LumenRailLayout(
+    currentRoute: String?,
+    onDestinationSelected: (Dest) -> Unit,
+    content: @Composable (Modifier) -> Unit
+) {
+    // A Surface, not a background modifier: the Scaffold the phone layout
+    // uses also sets the content color to onBackground, and without it
+    // every text that takes the default color (the screen headings, the
+    // Sort label on Presets) was drawn black on the dark theme's black
+    // background.
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            LumenNavigationRail(
+                currentRoute = currentRoute,
+                onDestinationSelected = onDestinationSelected
+            )
+            content(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .background(MaterialTheme.colorScheme.background)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LumenBottomNavigation(
     currentRoute: String?,
     onDestinationSelected: (Dest) -> Unit
 ) {
@@ -254,17 +321,86 @@ private fun LumenDestinationItem(
                 tint = if (selected) selectedColor else unselectedColor
             )
         }
-        Text(
+        NavDestinationLabel(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
             color = if (selected) selectedColor else unselectedColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            selected = selected
         )
     }
 }
+
+/**
+ * A tab label gets a line per word, up to two, and shrinks until every word
+ * fits whole. At 2x font size "Schedule" split into "Sche" and "dule" in a
+ * phone-width bar, and "Controlador" and "Startseite" split even at 1x.
+ */
+@Composable
+internal fun NavDestinationLabel(text: String, color: Color, selected: Boolean) {
+    val theme = MaterialTheme.typography.labelMedium
+    // Sized in the selected weight, the wider one, so a label keeps its size when picked.
+    val sizing = theme.copy(
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        // In em, so the line spacing comes down with a label that shrinks.
+        lineHeight = (theme.lineHeight.value / theme.fontSize.value).em
+    )
+    val maxLines = navLabelMaxLines(text)
+    val measurer = rememberTextMeasurer()
+    val floor = with(LocalDensity.current) { NAV_LABEL_FLOOR.toSp() }
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val fontSize = remember(text, sizing, constraints, floor) {
+            navLabelFontSize(measurer, text, sizing, constraints, maxLines, floor)
+        }
+        Text(
+            text = text,
+            style = sizing.copy(
+                fontSize = fontSize,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = color,
+            maxLines = maxLines
+        )
+    }
+}
+
+/** A word that does not fit is broken mid-word, so a line per word is the most a label may take. */
+internal fun navLabelMaxLines(text: String): Int = navLabelWords(text).size.coerceIn(1, 2)
+
+private fun navLabelWords(text: String): List<String> = text.trim().split(Regex("\\s+"))
+
+/**
+ * The largest size, from the theme's down to [floor], at which every word of
+ * [text] fits the width whole and the label fits the height. Words are
+ * measured on their own and rounded up, so a word that fits here is never the
+ * one the line breaker splits.
+ */
+internal fun navLabelFontSize(
+    measurer: TextMeasurer,
+    text: String,
+    style: TextStyle,
+    constraints: Constraints,
+    maxLines: Int,
+    floor: TextUnit
+): TextUnit {
+    val words = navLabelWords(text)
+    val bounds = Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
+    var size = style.fontSize.value
+    while (size > floor.value) {
+        val candidate = style.copy(fontSize = size.sp)
+        val wordsFit = words.all { word ->
+            measurer.measure(word, candidate, softWrap = false, maxLines = 1).size.width <= constraints.maxWidth
+        }
+        if (wordsFit && !measurer.measure(text, candidate, maxLines = maxLines, constraints = bounds).hasVisualOverflow) {
+            return size.sp
+        }
+        size -= NAV_LABEL_STEP_SP
+    }
+    return floor
+}
+
+/** Absolute, so it does not grow with the font size it is there to make room for. */
+private val NAV_LABEL_FLOOR = 8.dp
+private const val NAV_LABEL_STEP_SP = 0.5f
 
 internal data class NavigationRailMetrics(
     val width: Dp,
@@ -297,6 +433,7 @@ private fun OpenLumenNavHost(
     startRoute: String,
     screenModel: OpenLumenScreenModel?,
     enableSystemActions: Boolean,
+    blockedStart: BlockedStartUi?,
     modifier: Modifier = Modifier
 ) {
     NavHost(
@@ -305,8 +442,11 @@ private fun OpenLumenNavHost(
         modifier = modifier
     ) {
         composable(Dest.Home.route) {
-            if (screenModel == null) HomeScreen(enableSystemActions = enableSystemActions)
-            else HomeScreen(screenModel, enableSystemActions)
+            if (screenModel == null) {
+                HomeScreen(enableSystemActions = enableSystemActions, blockedStart = blockedStart)
+            } else {
+                HomeScreen(screenModel, enableSystemActions, blockedStart)
+            }
         }
         composable(Dest.Schedule.route) {
             if (screenModel == null) ScheduleScreen(enableSystemActions = enableSystemActions)

@@ -8,6 +8,7 @@ import com.openlumen.engine.EngineResult
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Presets
 import com.openlumen.engine.unsupportedBy
+import com.openlumen.engine.withGrayscale
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
@@ -15,7 +16,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 
 /**
  * C282. The rootless driver carries one colour temperature, so a preset whose
@@ -25,7 +25,6 @@ import org.robolectric.annotation.Config
  * transform is a tint.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
 class SecureSettingsCorrectionTest {
 
     private val context get() = RuntimeEnvironment.getApplication()
@@ -43,7 +42,12 @@ class SecureSettingsCorrectionTest {
         // Deep Sleep and PWM Comfort in full on devices with no Extra Dim,
         // while apply dropped the dim without a word. The probe already knows
         // which rows the device took, so the answer comes from there.
-        val engine = SecureSettingsEngine()
+        // Robolectric's framework config has no Night Light either, and this
+        // test is about the dim, so that one is stood in.
+        val engine = SecureSettingsEngine(
+            { cr, key, default -> Settings.Secure.getInt(cr, key, default) },
+            nightDisplayShipped = { true }
+        )
         assertThat(engine.supportsReduceBrightColors(context)).isFalse()
 
         val available = engine.isAvailable(context)
@@ -115,6 +119,31 @@ class SecureSettingsCorrectionTest {
         // changing nothing on screen.
         assertThat(secure(SecureSettingsEngine.KEY_NIGHT_ACTIVATED)).isEqualTo(MISSING)
         assertThat(secure(SecureSettingsEngine.KEY_NIGHT_TEMPERATURE)).isEqualTo(MISSING)
+    }
+
+    @Test fun `amber over gray keeps Night Light on under the system grayscale`() = runBlocking {
+        // #32. The system draws monochromacy first and Night Light over it, so
+        // both rows together are how this driver shows a tinted gray. The C298
+        // rule that a correction mode carries no temperature is about a
+        // preset's fallback scalars, and these scalars are the user's tint.
+        SecureSettingsEngine().apply(context, Presets.AMBER.withGrayscale(1f))
+
+        assertThat(secure(SecureSettingsEngine.KEY_CORRECTION_ENABLED)).isEqualTo(1)
+        assertThat(secure(SecureSettingsEngine.KEY_CORRECTION_MODE))
+            .isEqualTo(Daltonizer.MONOCHROMACY.secureValue)
+        assertThat(secure(SecureSettingsEngine.KEY_NIGHT_ACTIVATED)).isEqualTo(1)
+        assertThat(secure(SecureSettingsEngine.KEY_NIGHT_TEMPERATURE))
+            .isLessThan(SecureSettingsEngine.DEFAULT_TEMPERATURE)
+    }
+
+    @Test fun `the grayscale switch on a correction preset adds no Night Light`() = runBlocking {
+        // Positive control for the rule above: Protan's scalars are a cool
+        // fallback, and taking them for a tint would turn the screen bluer.
+        SecureSettingsEngine().apply(context, Presets.byKey("protan")!!.matrix.withGrayscale(1f))
+
+        assertThat(secure(SecureSettingsEngine.KEY_CORRECTION_MODE))
+            .isEqualTo(Daltonizer.MONOCHROMACY.secureValue)
+        assertThat(secure(SecureSettingsEngine.KEY_NIGHT_ACTIVATED)).isEqualTo(MISSING)
     }
 
     @Test fun `a warm preset still writes its colour temperature`() = runBlocking {

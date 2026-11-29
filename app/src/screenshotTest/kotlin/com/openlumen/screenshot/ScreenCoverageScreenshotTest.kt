@@ -195,6 +195,19 @@ fun ProductionDriverDarkPhone() {
 }
 
 @PreviewTest
+@Preview(name = "Production driver dark phone", showBackground = true, widthDp = 393, heightDp = 852)
+@Composable
+fun ProductionDriverDarkPhoneSettled() {
+    // The tab as most people see it: the probe finished and nothing failed.
+    // README.md shows this one (C348).
+    ProductionScreenPreview(
+        route = "driver",
+        darkTheme = true,
+        model = PreviewScreenModel.driverSettled()
+    )
+}
+
+@PreviewTest
 @Preview(name = "Production about light phone import dialog", showBackground = true, widthDp = 393, heightDp = 852)
 @Composable
 fun ProductionAboutLightPhone() {
@@ -270,11 +283,11 @@ private class PreviewScreenModel(
     override fun restoreDeletedProfile(profile: NamedProfile): Job = Job()
     override fun setScheduleMode(mode: ScheduleModeDto): Job = Job()
     override fun setScheduleTimes(startH: Int, startM: Int, endH: Int, endM: Int): Job = Job()
-    override fun setLocation(lat: Double, lng: Double, solarTimezone: String?): Job = Job()
     override fun setEngine(kind: EngineKindDto): Job = Job()
     override fun setIntensity(value: Float): Job = Job()
     override fun setDim(value: Float): Job = Job()
     override fun setAmoledBlackClamp(enabled: Boolean): Job = Job()
+    override fun setGrayscale(enabled: Boolean): Job = Job()
     override fun setContrast(value: Float): Job = Job()
     override fun setCustomRgb(r: Float, g: Float, b: Float): Job = Job()
     override fun setCustomKelvin(kelvin: Int): Job = Job()
@@ -330,6 +343,10 @@ private class PreviewScreenModel(
             preferences = home().state.value.copy(engine = EngineKindDto.Auto),
             refreshing = true,
             probeFailure = "Driver probe failed. Try again."
+        )
+
+        fun driverSettled() = PreviewScreenModel(
+            preferences = home().state.value.copy(engine = EngineKindDto.Auto)
         )
 
         fun about() = PreviewScreenModel(

@@ -65,11 +65,11 @@ interface OpenLumenScreenModel {
     fun restoreDeletedProfile(profile: NamedProfile): Job
     fun setScheduleMode(mode: ScheduleModeDto): Job
     fun setScheduleTimes(startH: Int, startM: Int, endH: Int, endM: Int): Job
-    fun setLocation(lat: Double, lng: Double, solarTimezone: String? = null): Job
     fun setEngine(kind: EngineKindDto): Job
     fun setIntensity(value: Float): Job
     fun setDim(value: Float): Job
     fun setAmoledBlackClamp(enabled: Boolean): Job
+    fun setGrayscale(enabled: Boolean): Job
     fun setContrast(value: Float): Job
     fun setCustomRgb(r: Float, g: Float, b: Float): Job
     fun setCustomKelvin(kelvin: Int): Job
@@ -81,6 +81,21 @@ interface OpenLumenScreenModel {
         endMinute: Int,
         endIntensity: Float
     ): Job = Job()
+    /**
+     * Save a location from the dialog in one write: the coordinates, whether
+     * they follow the device from now on, and, for the Solar row picked
+     * before any location existed, the solar mode. Separate writes could reach
+     * the store in either order, and the mode write is refused while the
+     * location is missing.
+     */
+    fun saveLocation(
+        lat: Double,
+        lng: Double,
+        solarTimezone: String?,
+        autoLocation: Boolean,
+        selectSolar: Boolean
+    ): Job = Job()
+    fun setDayFilter(enabled: Boolean, kelvin: Int, dim: Float): Job = Job()
     fun reconcileExactAlarmPermission(): Job
     fun setLightSensor(enabled: Boolean, threshold: Float): Job
     fun setTransitionDuration(durationMs: Long): Job
@@ -112,6 +127,46 @@ interface OpenLumenScreenModel {
     /** C253: use a pinned driver even when its probe reports unavailable. */
     fun setForcePinnedEngine(force: Boolean): Job = Job()
 
+    /**
+     * Dismiss the notice that the secure-settings driver gave a system row back
+     * because something else changed it (C346).
+     */
+    fun dismissSecureRowsReleased(): Job = Job()
+
+    /**
+     * C254: where Shizuku stands and how the last grant through it went.
+     * Defaults to "not installed", which hides nothing but disables the
+     * action, so a harness that never mentions Shizuku draws the common case.
+     */
+    val shizuku: StateFlow<ShizukuUiState>
+        get() = NO_SHIZUKU
+
+    /**
+     * C254: grant WRITE_SECURE_SETTINGS through Shizuku, asking for Shizuku's
+     * own permission first when needed, then re-probe the drivers.
+     */
+    fun grantWithShizuku(): Job = Job()
+
+    /** C254: read Shizuku's state again, for a screen coming back to the front. */
+    fun refreshShizuku() = Unit
+
+    /** C254: the screen has announced a successful grant. */
+    fun consumeShizukuOutcome() = Unit
+
+    /**
+     * C287: whether per-app saturation can run here, whether a change is in
+     * flight, and why the last one did not take. The levels themselves are in
+     * [state], saved only once the system took them.
+     */
+    val appSaturation: StateFlow<AppSaturationUiState>
+        get() = NO_APP_SATURATION
+
+    /** C287: set one app's saturation, adding it to the list if it is new. */
+    fun setAppSaturation(packageName: String, level: Int): Job = Job()
+
+    /** C287: give one app its full color back and take it off the list. */
+    fun removeAppSaturation(packageName: String): Job = Job()
+
     companion object {
         // Shared and permanently empty. `get() = MutableStateFlow(null)` handed
         // out a new flow on every read, so anything collecting one of these in
@@ -121,5 +176,8 @@ interface OpenLumenScreenModel {
         private val NO_PENDING_PRESET_PACK: StateFlow<OpenLumenViewModel.PendingPresetPack?> =
             MutableStateFlow(null)
         private val ALWAYS_LOADED: StateFlow<Boolean> = MutableStateFlow(true)
+        private val NO_SHIZUKU: StateFlow<ShizukuUiState> = MutableStateFlow(ShizukuUiState())
+        private val NO_APP_SATURATION: StateFlow<AppSaturationUiState> =
+            MutableStateFlow(AppSaturationUiState())
     }
 }

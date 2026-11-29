@@ -26,18 +26,19 @@
     <string name="home_luminance_reduction">Perceived brightness reduced by %1$d%%</string>
     <string name="home_amoled_clamp_title">AMOLED true-black</string>
     <string name="home_amoled_clamp_subtitle">Snap very dim subpixels to fully off. No effect on LCD panels.</string>
+    <string name="home_grayscale_title">Grayscale</string>
+    <string name="home_grayscale_subtitle">Take the color out first and tint the gray, so amber stays amber with no other colors on screen.</string>
+    <string name="home_grayscale_unsupported">The Overlay and KCAL drivers can only tint, so this has no effect on them. System Night Light and SurfaceFlinger can show it.</string>
     <string name="home_kelvin_title">Color temperature</string>
     <string name="home_kelvin_value">%1$d K</string>
     <string name="home_kelvin_state">%1$d Kelvin</string>
-    <string name="home_kelvin_hint">Warmer (lower K) deepens reds; cooler (higher K) lifts blues. 6500 K is neutral white.</string>
-    <string name="home_kelvin_preset_hint">Available for Custom RGB; select Custom to edit this temperature</string>
+    <string name="home_kelvin_hint">Warmer (lower K) deepens reds, and cooler (higher K) lifts blues. 6500 K is neutral white.</string>
+    <string name="home_kelvin_preset_hint">Available for Custom RGB. Select Custom to edit this temperature.</string>
     <string name="home_preview">Preview</string>
     <string name="home_gamma_title">Per-channel gamma</string>
-    <string name="home_gamma_hint">1.0 = neutral. Higher lifts mid-tones; lower deepens them.</string>
+    <string name="home_gamma_hint">1.0 = neutral. Higher lifts mid-tones and lower deepens them.</string>
     <string name="home_gamma_value">%1$.2f</string>
-    <string name="home_gamma_state">%1$s gamma %2$.2f</string>
     <string name="home_rgb_value">%1$d</string>
-    <string name="home_rgb_state">%1$s channel %2$d percent</string>
     <string name="home_rgb_red_name">Red channel</string>
     <string name="home_rgb_green_name">Green channel</string>
     <string name="home_rgb_blue_name">Blue channel</string>
@@ -67,6 +68,9 @@
     <string name="preset_previous">Previous: %1$s</string>
     <string name="preset_favorite">Add to favorites</string>
     <string name="preset_unfavorite">Remove from favorites</string>
+    <string name="preset_rename_named">Rename %1$s</string>
+    <string name="preset_favorite_named">Add %1$s to favorites</string>
+    <string name="preset_unfavorite_named">Remove %1$s from favorites</string>
     <string name="preset_restore_previous">Restore</string>
     <string name="preset_detail_active">Active</string>
     <string name="preset_detail_dim">Dim: %1$d%%</string>
@@ -76,6 +80,7 @@
     <string name="preset_capability_dim">dimming below the panel minimum</string>
     <string name="preset_capability_gamma">per-channel gamma</string>
     <string name="preset_capability_system_correction">OpenLumen\'s own colour mixing, which the system\'s built-in correction stands in for</string>
+    <string name="preset_capability_night_light_range">warmth outside Night Light\'s %1$d to %2$d K range (it shows at %3$d K)</string>
     <string name="preset_capability_separator">, </string>
     <string name="preset_detail_empty">Select a preset to see details</string>
     <string name="presets_sort_label">Sort</string>
@@ -84,7 +89,6 @@
     <string name="presets_saved_title">Saved presets</string>
     <string name="preset_saved_badge">Saved</string>
     <string name="preset_saved_detail">This saved preset includes its own color, schedule, driver, and intensity settings. Load it from the list to apply it.</string>
-    <string name="preset_rename_action">Rename</string>
     <string name="preset_rename_title">Rename preset</string>
     <string name="preset_rename_label">Preset name</string>
     <string name="preset_name_reset">Name reset</string>
@@ -101,7 +105,7 @@
     <string name="backup_exported">Exported</string>
     <string name="backup_export_failed">Export failed: %1$s</string>
     <string name="backup_imported">Imported</string>
-    <string name="backup_imported_skipped_duplicates">Imported; skipped duplicate profiles: %1$s</string>
+    <string name="backup_imported_skipped_duplicates">Imported. Skipped duplicate profiles: %1$s</string>
     <string name="backup_import_failed">Import failed: %1$s</string>
     <string name="backup_preset_pack_exported">Preset pack exported</string>
     <string name="backup_preset_pack_imported">Preset pack imported: %1$d added, %2$d replaced</string>
@@ -120,6 +124,7 @@
     <string name="diff_light_sensor_threshold">Light sensor threshold (lux)</string>
     <string name="diff_contrast">Contrast</string>
     <string name="diff_amoled_clamp">AMOLED true-black</string>
+    <string name="diff_grayscale">Grayscale</string>
     <string name="diff_sunset_offset">Sunset offset (min)</string>
     <string name="diff_sunrise_offset">Sunrise offset (min)</string>
     <string name="diff_favorites">Favorites</string>
@@ -142,14 +147,16 @@
     <string name="schedule_end">End</string>
     <string name="schedule_time_value">%1$s: %2$s</string>
     <string name="schedule_location_value">Location: %1$s</string>
+    <string name="schedule_location_value_auto">Location: %1$s (automatic)</string>
     <string name="schedule_equal_times_error">Start and end must be different. Choose Always for an all-day schedule.</string>
     <string name="schedule_timezone">Schedules use your device clock (%1$s).</string>
     <string name="schedule_solar_timezone">Solar transitions use the selected location clock (%1$s).</string>
     <string name="schedule_exact_alarm_warning_title">Exact alarms are off</string>
     <string name="schedule_exact_alarm_warning_body">Timed schedule changes may run late because Android is only allowing inexact alarms for OpenLumen.</string>
     <string name="schedule_exact_alarm_warning_action">Open exact alarm settings</string>
+    <string name="exact_alarm_prompt_not_now">Not now</string>
     <string name="schedule_set_location">Set location</string>
-    <string name="schedule_solar_location_required_short">Location required</string>
+    <string name="schedule_solar_location_tap_to_set">Location required. Tap to set one.</string>
     <string name="schedule_solar_location_required_title">Solar schedule needs a location</string>
     <string name="schedule_solar_location_required_body">Enter a valid latitude and longitude before choosing Solar. The filter stays off until a location is set.</string>
     <string name="schedule_sunset_offset">Sunset offset: %1$d min</string>
@@ -160,9 +167,14 @@
     <string name="transition_duration_subtitle">How smoothly the filter fades in or out at schedule boundaries. User-driven changes (sliders, preset taps) remain instant.</string>
     <string name="transition_instant">Instant</string>
     <string name="transition_30s">30 seconds</string>
+    <string name="transition_1m">1 minute</string>
+    <string name="transition_3m">3 minutes</string>
     <string name="transition_5m">5 minutes</string>
     <string name="transition_15m">15 minutes</string>
     <string name="transition_30m">30 minutes</string>
+    <string name="transition_custom">Custom</string>
+    <string name="transition_custom_value">%1$d min</string>
+    <string name="transition_custom_name">Custom transition duration</string>
 
     <string name="driver_title">Display driver</string>
     <string name="driver_auto">Auto (best available)</string>
@@ -179,13 +191,50 @@
     <string name="driver_auto_resolved_none">Auto: no driver available. Granting overlay permission installs the Overlay fallback.</string>
     <string name="driver_color_contract">SurfaceFlinger preserves the full color matrix. System Night Light, KCAL, and Overlay use a scalar approximation: contrast matches the transformed white point, while black and midtones may differ.</string>
     <string name="driver_force_pinned">Use this driver even if it looks unavailable</string>
-    <string name="driver_force_pinned_body">Root managers answer differently. KernelSU and APatch never prompt, so a driver that cannot get root there usually just needs OpenLumen added to the manager\'s allowlist. Magisk does prompt, and a slow answer reads as no root. Turn this on to try the driver anyway; if it really cannot run, the filter reports the error instead of switching back to Auto.</string>
+    <string name="driver_force_pinned_body">Root managers answer differently. KernelSU and APatch never prompt, so a driver that cannot get root there usually just needs OpenLumen added to the manager\'s allowlist. Magisk does prompt, and a slow answer reads as no root. Turn this on to try the driver anyway. If it really can\'t run, the filter reports the error instead of switching back to Auto.</string>
     <string name="driver_grant_secure_settings">Grant WRITE_SECURE_SETTINGS via ADB</string>
     <string name="driver_aapm_title">Android Advanced Protection</string>
     <string name="driver_aapm_explanation">Advanced Protection Mode can switch off features that rely on Accessibility. OpenLumen uses neither Accessibility nor usage access, so it is unaffected. The driver report records the platform state where the device exposes it.</string>
+    <!-- C346: a secure row OpenLumen was holding changed underneath it. -->
+    <string name="driver_secure_rows_released_title">A system setting changed</string>
+    <string name="driver_secure_rows_released_body">Something outside OpenLumen changed %1$s while the filter was using it, so the filter switched off and left your value alone. Turn it back on to take the setting over again.</string>
+    <string name="driver_secure_rows_released_dismiss">Got it</string>
+    <string name="secure_row_night_display">Night Light</string>
+    <string name="secure_row_extra_dim">Extra Dim</string>
+    <string name="secure_row_color_correction">colour correction</string>
+    <string name="secure_row_unknown">a display setting</string>
     <string name="driver_grant_status_granted">Granted on this device.</string>
-    <string name="driver_grant_status_not_granted">Not granted. The System Night Light driver is unavailable until this is granted via the ADB command below.</string>
+    <string name="driver_grant_status_not_granted">Not granted. The System Night Light driver is unavailable until this is granted with the ADB command below or with Shizuku.</string>
     <string name="driver_copy_command">Copy command</string>
+    <!-- C254: the on-device route to the grant above. Shizuku is a product
+         name and stays untranslated. -->
+    <string name="driver_shizuku_grant">Grant with Shizuku</string>
+    <string name="driver_shizuku_granting">Waiting for Shizuku…</string>
+    <string name="driver_shizuku_not_installed">No computer? Shizuku can run this grant on the device itself. Install Shizuku and start it, then come back here.</string>
+    <string name="driver_shizuku_not_running">Shizuku is installed but not running. Open Shizuku and start it, then come back here.</string>
+    <string name="driver_shizuku_outdated">This version of Shizuku is too old to run the grant. Update Shizuku, then come back here.</string>
+    <string name="driver_shizuku_permission_needed">Shizuku will ask whether OpenLumen may use it. Allow it to finish the grant.</string>
+    <string name="driver_shizuku_permission_denied">OpenLumen is denied in Shizuku. Allow OpenLumen in Shizuku\'s list of apps, then come back here.</string>
+    <string name="driver_shizuku_ready">Shizuku is running and OpenLumen is allowed.</string>
+    <string name="driver_shizuku_refused">OpenLumen was not allowed in Shizuku, so nothing changed.</string>
+    <string name="driver_shizuku_failed">Shizuku ran the grant, but the permission is still missing. The driver report has the details.</string>
+    <string name="driver_shizuku_done">Granted through Shizuku</string>
+    <!-- C287: per-app saturation through Shizuku. Shizuku is a product
+         name and stays untranslated. -->
+    <string name="app_saturation_title">Gray out apps</string>
+    <string name="app_saturation_body">Show the apps you pick in less color, or in gray, while the rest of the screen keeps its color. Android does this through Shizuku and forgets it at every restart, so OpenLumen sets it again once Shizuku is running.</string>
+    <string name="app_saturation_unsupported">This needs Android 10 or later.</string>
+    <string name="app_saturation_shizuku_not_installed">This runs through Shizuku. Install Shizuku and start it, then come back here.</string>
+    <string name="app_saturation_shizuku_not_running">Shizuku is installed but not running. Open Shizuku and start it, then come back here.</string>
+    <string name="app_saturation_shizuku_outdated">This version of Shizuku is too old. Update Shizuku, then come back here.</string>
+    <string name="app_saturation_shizuku_permission_needed">Shizuku will ask whether OpenLumen may use it the first time you change something here.</string>
+    <string name="app_saturation_shizuku_permission_denied">OpenLumen is denied in Shizuku. Allow OpenLumen in Shizuku\'s list of apps, then come back here.</string>
+    <string name="app_saturation_add">Choose an app</string>
+    <string name="app_saturation_full">The list holds %1$d apps. Remove one to add another.</string>
+    <string name="app_saturation_failed">Android did not take that change. The driver report has the details.</string>
+    <string name="app_saturation_picker_missing">This phone has no app picker OpenLumen can open.</string>
+    <string name="app_saturation_remove_named">Give %1$s its full color back</string>
+    <string name="app_saturation_level_named">%1$s color</string>
     <string name="driver_copy_report">Copy report</string>
     <string name="driver_share_report">Share report</string>
     <string name="driver_report_subject">OpenLumen driver report</string>
@@ -244,6 +293,8 @@
     <string name="about_diag_log_filter_level">Levels</string>
     <string name="about_diag_log_filter_category">Categories</string>
     <string name="about_diag_log_timeline">Timeline range</string>
+    <string name="about_diag_log_timeline_start">Range start</string>
+    <string name="about_diag_log_timeline_end">Range end</string>
     <string name="about_diag_log_search">Search filtered lines</string>
     <string name="about_diag_log_no_matches">No lines match the current filter.</string>
     <string name="about_diag_log_copy">Copy lines</string>
@@ -280,6 +331,26 @@
     <string name="notif_channel_id" translatable="false">openlumen.filter</string>
     <string name="notif_channel_name">Filter status</string>
     <string name="notif_channel_desc">Indicates that OpenLumen is currently tinting the display.</string>
+    <string name="notif_conflict_channel_id" translatable="false">openlumen.conflicts</string>
+    <string name="notif_conflict_channel_name">Conflicts with system settings</string>
+    <string name="notif_conflict_channel_desc">Tells you when a system color feature overwrote the filter.</string>
+    <string name="notif_conflict_title">A system setting overwrote the filter</string>
+    <string name="notif_conflict_text">The filter has been restored. Open OpenLumen to see which setting to turn off.</string>
+    <string name="system_conflict_title">System color settings are overriding the filter</string>
+    <string name="system_conflict_body">The SurfaceFlinger driver shares the screen\'s color matrix with these system features, and whichever writes last wins. OpenLumen puts the filter back after every change, but the screen flickers and the system feature does nothing visible. Turn them off for a steady filter.</string>
+    <string name="system_conflict_night_light_on">Night Light is on</string>
+    <string name="system_conflict_night_light_scheduled">Night Light has its own schedule and will turn itself on</string>
+    <string name="system_conflict_extra_dim_on">Extra dim is on</string>
+    <string name="system_conflict_inversion_on">Color inversion is on</string>
+    <string name="system_conflict_open_settings">Open settings</string>
+    <string name="system_conflict_scheduled_title">System Night Light is scheduled</string>
+    <string name="system_conflict_scheduled_body">Night Light is off now, but its own schedule will switch it on, and from then it replaces the filter on every change. Set the Night Light schedule to None to keep the filter steady.</string>
+    <string name="system_conflict_night_light_scheduled_at">Night Light turns itself on at %1$s</string>
+    <string name="system_conflict_night_light_scheduled_sunset">Night Light turns itself on at sunset</string>
+    <string name="system_conflict_overlay_gray_title">System grayscale is graying the tint</string>
+    <string name="system_conflict_overlay_gray_body">The Overlay driver draws its tint into the picture, so the system\'s grayscale takes the color out of the tint as well. To keep the tint over gray, turn the system setting off and use the Grayscale switch on the Home tab with the System Night Light or SurfaceFlinger driver.</string>
+    <string name="system_conflict_reading_mode_on">Reading mode is on</string>
+    <string name="system_conflict_grayscale_correction_on">Grayscale color correction is on</string>
     <string name="notif_title_filtering">OpenLumen filtering</string>
     <string name="notif_title_standby">OpenLumen standby</string>
     <string name="notif_status_filtering">Filtering active</string>
@@ -299,6 +370,12 @@
     <string name="tile_on">On</string>
     <string name="tile_subtitle_off">Filter off</string>
     <string name="tile_subtitle_on">%1$s</string>
+    <string name="tile_label_grayscale">Grayscale</string>
+    <string name="tile_label_preset_1">Preset 1</string>
+    <string name="tile_label_preset_2">Preset 2</string>
+    <string name="tile_label_preset_3">Preset 3</string>
+    <string name="tile_label_preset_4">Preset 4</string>
+    <string name="tile_subtitle_slot_empty">Mark a favorite in Presets</string>
     <string name="widget_preset_hint">Mark favorites in Presets to fill these slots</string>
 
     <string name="perm_automation_label">OpenLumen automation</string>
@@ -307,6 +384,13 @@
     <string name="perm_overlay_title">Allow display over other apps</string>
     <string name="perm_overlay_rationale">Required for the rootless overlay driver. Skip if you only use root drivers.</string>
     <string name="perm_overlay_grant">Open settings</string>
+    <string name="blocked_start_title">The filter didn\'t start</string>
+    <string name="blocked_start_reason_tile">Android wouldn\'t let the Quick Settings tile start it while OpenLumen was in the background.</string>
+    <string name="blocked_start_reason_widget">Android wouldn\'t let the widget start it while OpenLumen was in the background.</string>
+    <string name="blocked_start_reason_other">Android wouldn\'t let it start while OpenLumen was in the background.</string>
+    <string name="blocked_start_needs_overlay">Allow OpenLumen to display over other apps, and the filter starts when you come back.</string>
+    <string name="blocked_start_failed">Starting it from the app didn\'t work either.</string>
+    <string name="blocked_start_retry">Try again</string>
     <string name="external_intent_failed">Could not open that screen. Open Android Settings or choose an app manually.</string>
 
     <string name="light_sensor_title">Ambient-light trigger</string>
@@ -316,7 +400,7 @@
     <string name="light_sensor_threshold">Threshold: %1$d lux</string>
     <string name="light_sensor_threshold_state">%1$d lux threshold</string>
     <string name="light_sensor_threshold_name">Ambient-light threshold</string>
-    <string name="light_sensor_hysteresis">Engages below %1$d lux; disengages above %2$d lux to prevent flicker</string>
+    <string name="light_sensor_hysteresis">Engages below %1$d lux and disengages above %2$d lux to prevent flicker</string>
     <string name="light_sensor_threshold_set">Threshold set to %1$d lux</string>
     <string name="light_sensor_calibrate">Calibrate: use current reading as threshold</string>
 
@@ -332,6 +416,22 @@
     <string name="location_search_cities">Search cities</string>
     <string name="location_no_city_matches">No cities match this search.</string>
     <string name="location_use_city">Use</string>
+    <string name="location_use_mine">Use my location</string>
+    <string name="location_locating">Locating…</string>
+    <string name="location_found">Location found. Coordinates are approximate, which is plenty for sunset times.</string>
+    <string name="location_off">Location is turned off on this device.</string>
+    <string name="location_open_settings">Open location settings</string>
+    <string name="location_denied">Location permission was denied. You can still pick a city or enter coordinates.</string>
+    <string name="location_failed">Could not get a location. Try again or pick a city.</string>
+    <string name="location_auto_title">Update automatically</string>
+    <string name="location_auto_body">Refreshes when you open OpenLumen, and only after you have moved 15 miles (25 km) or more. Never in the background.</string>
+    <string name="location_auto_last">Last updated %1$s</string>
+    <string name="notif_location_channel_id" translatable="false">openlumen.location</string>
+    <string name="notif_location_channel_name">Location</string>
+    <string name="notif_location_channel_desc">Tells you when a timezone change may have made the solar schedule location stale.</string>
+    <string name="notif_zone_changed_title">Timezone changed</string>
+    <string name="notif_zone_changed_auto">Open OpenLumen to update the location the sunset times are computed for.</string>
+    <string name="notif_zone_changed_manual">Sunset times are still computed for the old location. Open OpenLumen to set a new one.</string>
     <string name="notif_status_detail">%1$s · %2$s</string>
     <string name="about_version_value">Version %1$s</string>
     <string name="diag_level_debug">Debug</string>
@@ -364,7 +464,6 @@
     <string name="shortcut_next_preset_long">Next favourite preset</string>
     <string name="shortcut_emergency_off_short">Force off</string>
     <string name="shortcut_emergency_off_long">Force the filter off</string>
-    <string name="about_diag_log_timeline_state">From %1$s to %2$s</string>
     <string name="widget_preset_slot">%1$s preset</string>
     <string name="widget_preset_slot_active">%1$s preset, active</string>
     <string name="schedule_progressive_title">Deepen through the evening</string>
@@ -373,4 +472,12 @@
     <string name="schedule_progressive_end_title">Reaches full at</string>
     <string name="schedule_progressive_end_intensity">Late-night strength: %1$d%%</string>
     <string name="schedule_progressive_end_intensity_name">Late-night strength</string>
+    <string name="schedule_day_filter_title">Filter outside the schedule</string>
+    <string name="schedule_day_filter_body">Instead of switching off, keep a lighter color temperature for the rest of the day. Your preset takes over inside the schedule.</string>
+    <string name="night_light_range_preset">Night Light here only goes from %1$d to %2$d K, so %3$s shows at %4$d K.</string>
+    <string name="night_light_range_day">Night Light here only goes from %1$d to %2$d K, so the filter outside the schedule shows at %3$d K.</string>
+    <string name="schedule_day_filter_kelvin">Day temperature: %1$d K</string>
+    <string name="schedule_day_filter_kelvin_name">Day temperature</string>
+    <string name="schedule_day_filter_dim">Day dim: %1$d%%</string>
+    <string name="schedule_day_filter_dim_name">Day dim</string>
 </resources>

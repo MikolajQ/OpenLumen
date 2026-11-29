@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +69,10 @@ import com.openlumen.engine.EngineCapability
 import com.openlumen.engine.unsupportedBy
 import com.openlumen.engine.Presets
 import com.openlumen.engine.LumenMatrix
+import com.openlumen.engine.engines.SecureSettingsEngine
+import com.openlumen.prefs.effectiveMatrix
+import com.openlumen.service.driverTargets
+import com.openlumen.ui.components.nightLightClampFor
 import com.openlumen.presetLabel
 import com.openlumen.prefs.MatrixDto
 import com.openlumen.prefs.NamedProfile
@@ -99,11 +104,6 @@ fun PresetsScreen(
     }
 
     val probes by vm.probes.collectAsStateWithLifecycle()
-    val driverCapabilities = DriverProbe.activeCapabilities(
-        probes = probes,
-        pinned = prefs.engine.toEngineKind(),
-        forcePinned = prefs.forcePinnedEngine
-    )
     val ctx = LocalContext.current
     val nameResetMessage = stringResource(R.string.preset_name_reset)
     val favorites = prefs.favoritePresetKeys.toSet()
@@ -159,13 +159,27 @@ fun PresetsScreen(
                 val entry = builtinKey?.let(Presets::byKey)
                 if (entry != null) {
                     val selectedKey = checkNotNull(builtinKey)
+                    // Described as it would run once chosen: Auto picks its
+                    // driver against the preset it is given (C364), so the
+                    // current one is the wrong question for any other.
+                    val asActive = prefs.copy(activePresetKey = selectedKey)
                     PresetDetailPane(
                         entry = entry,
                         isSelected = selectedKey == prefs.activePresetKey,
                         isFavorite = selectedKey in favorites,
                         onFavoriteToggle = { vm.toggleFavorite(selectedKey) },
                         labelOverride = prefs.presetNameOverrides[selectedKey],
-                        driverCapabilities = driverCapabilities
+                        driverCapabilities = DriverProbe.activeCapabilities(
+                            probes = probes,
+                            pinned = prefs.engine.toEngineKind(),
+                            forcePinned = prefs.forcePinnedEngine,
+                            targets = driverTargets(asActive)
+                        ),
+                        nightLightClamp = nightLightClampFor(
+                            asActive,
+                            probes,
+                            asActive.effectiveMatrix()
+                        )
                     )
                 } else if (destination?.startsWith(PROFILE_DESTINATION_PREFIX) == true) {
                     val name = destination.removePrefix(PROFILE_DESTINATION_PREFIX)
@@ -355,19 +369,26 @@ private fun PresetListPane(
                             )
                     )
                     Spacer(Modifier.size(12.dp))
+                    // Two lines: at twice the font size a 360dp phone has
+                    // room for about nine letters, so "Deep Sleep" and "PWM
+                    // Comfort" were cut short on one.
                     Text(
                         text = entryLabel,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier.weight(1f),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    LumenTextButton(onClick = { onRenamePreset(entry.key) }) {
-                        Text(
-                            stringResource(R.string.preset_rename_action),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    // Every row has these two buttons, so each one names its
+                    // preset. TalkBack read thirteen identical "Rename" stops.
+                    // A pencil rather than a "Rename" text button: at large
+                    // font sizes the word took the row and left two letters
+                    // of the preset's name.
+                    IconButton(onClick = { onRenamePreset(entry.key) }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_edit),
+                            contentDescription = stringResource(R.string.preset_rename_named, entryLabel)
                         )
                     }
                     IconButton(onClick = { onFavoriteToggle(entry.key) }) {
@@ -377,8 +398,9 @@ private fun PresetListPane(
                                 else R.drawable.ic_favorite_border
                             ),
                             contentDescription = stringResource(
-                                if (isFavorite) R.string.preset_unfavorite
-                                else R.string.preset_favorite
+                                if (isFavorite) R.string.preset_unfavorite_named
+                                else R.string.preset_favorite_named,
+                                entryLabel
                             )
                         )
                     }
@@ -452,7 +474,7 @@ private fun PresetListPane(
                             text = profile.name,
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
@@ -479,7 +501,9 @@ private fun PresetDetailPane(
     onFavoriteToggle: () -> Unit,
     labelOverride: String? = null,
     /** Null until a driver is resolved; no note is shown while it is unknown. */
-    driverCapabilities: Set<EngineCapability>? = null
+    driverCapabilities: Set<EngineCapability>? = null,
+    /** Warmth the system's Night Light range moves this preset to, if any. */
+    nightLightClamp: SecureSettingsEngine.NightLightClamp? = null
 ) {
     val label = presetLabel(entry.key, entry.displayName, labelOverride)
     val m = entry.matrix
@@ -615,7 +639,7 @@ private fun PresetDetailPane(
         // capable approximates them, and the grayscale preset in particular
         // used to come out as a flat darkening with nothing saying so.
         val unsupported = driverCapabilities?.let { m.unsupportedBy(it) }.orEmpty()
-        if (unsupported.isNotEmpty()) {
+        if (unsupported.isNotEmpty() || nightLightClamp != null) {
             item {
                 Card(
                     shape = MaterialTheme.shapes.medium,
@@ -626,7 +650,7 @@ private fun PresetDetailPane(
                     Text(
                         text = stringResource(
                             R.string.preset_detail_approximated,
-                            approximationReason(unsupported)
+                            approximationReason(unsupported, nightLightClamp)
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(16.dp)
@@ -642,7 +666,18 @@ private fun PresetDetailPane(
  * the most visible loss reads first.
  */
 @Composable
-private fun approximationReason(missing: Set<EngineCapability>): String = listOfNotNull(
+private fun approximationReason(
+    missing: Set<EngineCapability>,
+    nightLightClamp: SecureSettingsEngine.NightLightClamp?
+): String = listOfNotNull(
+    nightLightClamp?.let {
+        stringResource(
+            R.string.preset_capability_night_light_range,
+            it.range.first,
+            it.range.last,
+            it.shownKelvin
+        )
+    },
     stringResource(R.string.preset_capability_color_matrix)
         .takeIf { EngineCapability.COLOR_MATRIX in missing },
     stringResource(R.string.preset_capability_system_correction)
@@ -750,7 +785,7 @@ private fun profileMatrix(profile: NamedProfile): LumenMatrix {
 }
 
 @Composable
-private fun ChannelRow(
+internal fun ChannelRow(
     label: String,
     accessibleName: String,
     value: Float,
@@ -772,8 +807,10 @@ private fun ChannelRow(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             // widthIn, not width: at a large font scale a single letter needs
-            // more than 24 dp and was being cut in half.
-            modifier = Modifier.widthIn(min = 24.dp)
+            // more than 24 dp and was being cut in half. The row already says
+            // the channel's name, and merged in, this letter was read after it
+            // as "capital R".
+            modifier = Modifier.widthIn(min = 24.dp).clearAndSetSemantics {}
         )
         Spacer(Modifier.size(8.dp))
         Box(
@@ -803,8 +840,9 @@ private fun ChannelRow(
             text = meterState,
             style = MaterialTheme.typography.bodyMedium,
             // "100%" does not fit 40 dp much past the default scale, and with
-            // maxLines = 1 and no ellipsis it simply lost a character.
-            modifier = Modifier.widthIn(min = 40.dp),
+            // maxLines = 1 and no ellipsis it simply lost a character. Hidden
+            // because the row's state already says it.
+            modifier = Modifier.widthIn(min = 40.dp).clearAndSetSemantics {},
             textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

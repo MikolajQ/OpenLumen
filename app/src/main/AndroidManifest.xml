@@ -14,6 +14,18 @@
         android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE"
         tools:ignore="UnknownPermission" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Coarse only, "while in use" only: the solar schedule needs a city, not
+         a street. It is read when the user taps "Use my location", and on app
+         open only when they turned on automatic updates for the solar
+         schedule. Never in the background, never sent anywhere. Fine and
+         background location are stripped below so no library can add them. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_BACKGROUND_LOCATION"
+        tools:node="remove" />
     <uses-permission
         android:name="android.permission.INTERNET"
         tools:node="remove" />
@@ -30,9 +42,19 @@
     -->
 
     <uses-feature android:name="android.hardware.sensor.light" android:required="false" />
+    <!-- The location permission would otherwise imply this as required and
+         hide the app from devices without location; a city or typed
+         coordinates work everywhere. -->
+    <uses-feature android:name="android.hardware.location" android:required="false" />
 
+    <!--
+        Scopes the outbound FILTER_STATE_CHANGED broadcast. Named after the
+        application id so the release keeps com.openlumen.permission.AUTOMATION
+        and a debug build (com.openlumen.debug) can install next to it instead
+        of failing with INSTALL_FAILED_DUPLICATE_PERMISSION.
+    -->
    <permission
-       android:name="com.openlumen.permission.AUTOMATION"
+       android:name="${applicationId}.permission.AUTOMATION"
         android:protectionLevel="signature"
        android:label="@string/perm_automation_label"
        android:description="@string/perm_automation_description" />
@@ -108,12 +130,87 @@
                 android:value="com.openlumen.MainActivity" />
         </service>
 
+        <!--
+            Grayscale and favourite-slot tiles (#32). Tiles are fixed in the
+            manifest, so the preset tiles follow the first four favourites.
+        -->
+        <service
+            android:name=".service.GrayscaleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lumen_tile"
+            android:label="@string/tile_label_grayscale"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.PREFERENCES_ACTIVITY"
+                android:value="com.openlumen.MainActivity" />
+        </service>
+
+        <service
+            android:name=".service.PresetSlot1TileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lumen_tile"
+            android:label="@string/tile_label_preset_1"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.PREFERENCES_ACTIVITY"
+                android:value="com.openlumen.MainActivity" />
+        </service>
+
+        <service
+            android:name=".service.PresetSlot2TileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lumen_tile"
+            android:label="@string/tile_label_preset_2"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.PREFERENCES_ACTIVITY"
+                android:value="com.openlumen.MainActivity" />
+        </service>
+
+        <service
+            android:name=".service.PresetSlot3TileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lumen_tile"
+            android:label="@string/tile_label_preset_3"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.PREFERENCES_ACTIVITY"
+                android:value="com.openlumen.MainActivity" />
+        </service>
+
+        <service
+            android:name=".service.PresetSlot4TileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lumen_tile"
+            android:label="@string/tile_label_preset_4"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.PREFERENCES_ACTIVITY"
+                android:value="com.openlumen.MainActivity" />
+        </service>
+
         <receiver
             android:name=".service.BootReceiver"
             android:directBootAware="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
@@ -206,6 +303,23 @@
         </provider>
 
         <!--
+            Optional Shizuku tier (C254). A running Shizuku server (or Sui)
+            hands this app its binder through this provider, which is how the
+            Driver tab can grant WRITE_SECURE_SETTINGS without a computer.
+            Exported because the server calls it from another process, and
+            guarded by INTERACT_ACROSS_USERS_FULL, a signature permission only
+            system, shell and root callers hold. The library requires
+            multiprocess="false" and throws at startup otherwise.
+        -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!--
             1x1 toggle widget (roadmap C19/C123). Glance renders the
             widget; ACTION_REFRESH still lets LumenService nudge all
             instances after each prefs emission.
@@ -281,5 +395,22 @@
         <package android:name="com.topjohnwu.magisk" />
         <package android:name="me.weishu.kernelsu" />
         <package android:name="me.bmax.apatch" />
+
+        <!--
+            The Shizuku manager, so the Driver tab can tell "Shizuku is not
+            installed" from "installed but not started" (C254).
+        -->
+        <package android:name="moe.shizuku.privileged.api" />
+
+        <!--
+            Launcher apps, so the per-app saturation list can show the name of
+            an app the user picked in the system's app picker instead of its
+            package name (C287). Nothing lists or reads them otherwise; the
+            picker is the system's own and hands back only the one app chosen.
+        -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 </manifest>

@@ -1,16 +1,21 @@
 package com.openlumen.service
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.Process
 import android.os.UserManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -22,6 +27,7 @@ import com.openlumen.PresetKeyResolver
 import com.openlumen.R
 import com.openlumen.diagnostics.DiagnosticsLog
 import com.openlumen.engine.DriverProbe
+import com.openlumen.engine.EngineKind
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.prefs.DirectBootStateStore
 import com.openlumen.prefs.Preferences
@@ -34,12 +40,19 @@ import com.openlumen.schedule.ScheduleMode
 import com.openlumen.schedule.isActive
 import com.openlumen.schedule.isValidSolarLocation
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
@@ -75,8 +88,30 @@ class LumenService : LifecycleService() {
     @Volatile private var preferencesObserved: Boolean = false
     private lateinit var engineController: EngineController
     private lateinit var scheduleAlarms: ScheduleAlarmOrchestrator
+
+    /**
+     * startForeground was refused and an alarm is queued to try again. This
+     * instance is only stopping: it must not apply the filter, and nothing
+     * it does may cancel that alarm. The shutdown sweep in onDestroy still
+     * runs, so a root tint is never left behind by a service that is gone.
+     */
+    private var foregroundStartBlocked = false
+
+    /** Logs the first ignored foreground start only, since every start retries it. */
+    private var foregroundIgnoredLogged = false
     private lateinit var lightSubscription: LightSensorSubscription
     private lateinit var widgetBridge: WidgetBridge
+    private lateinit var systemColorWatcher: SystemColorSettingsWatcher
+    @Volatile private var systemColorReassertJob: Job? = null
+    @Volatile private var reportedSystemConflicts: Set<SystemColorConflict> = emptySet()
+
+    /**
+     * Whether the system is showing the screen in gray by itself, read when
+     * the watcher registers and again on every change it reports, so an apply
+     * never has to make Binder calls to find out (#32).
+     */
+    @Volatile private var systemGrayscaleActive = false
+    private val filterPhaseTracker = FilterPhaseTracker()
     private val ambientLightGate = AmbientLightGate()
     private val directBootMirror: DirectBootMirror by lazy {
         DirectBootMirror(directBootState, tag)
@@ -143,7 +178,9 @@ class LumenService : LifecycleService() {
             prefs = prefs,
             scope = lifecycleScope,
             isUserUnlocked = ::isUserUnlocked,
-            logTag = tag
+            logTag = tag,
+            onSecureRowsReleased = ::onSecureRowsReleased,
+            systemGrayscale = { systemGrayscaleActive }
         )
         scheduleAlarms = ScheduleAlarmOrchestrator(
             context = this,
@@ -191,9 +228,20 @@ class LumenService : LifecycleService() {
             }
         )
         widgetBridge = WidgetBridge(this, tag)
+        systemColorWatcher = SystemColorSettingsWatcher(
+            resolver = contentResolver,
+            handler = Handler(Looper.getMainLooper()),
+            onChange = ::onSystemColorSettingsChanged
+        )
+        systemColorWatcher.register()
+        systemGrayscaleActive = systemColorWatcher.readState().systemGrayscale
         startInForeground()
+        // Observing preferences would apply the filter from a service that is
+        // about to stop, and its first reschedule would cancel the retry.
+        if (foregroundStartBlocked) return
         registerScreenStateReceiver()
         ensurePreferencesObserved()
+        running = true
     }
 
     private fun registerScreenStateReceiver() {
@@ -226,6 +274,24 @@ class LumenService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        // An instance Android left in the background asks again on every
+        // start. A start made with startForegroundService has to be answered
+        // with startForeground or Android kills the app 30 seconds later, and
+        // opening the app is usually the start that gets through.
+        if (!foregroundStartBlocked && !inForeground) startInForeground()
+        if (foregroundStartBlocked) {
+            // The start that created this instance still arrives after the
+            // stopSelf() in onCreate. Only a turn-off is acted on, and it
+            // drops the retry first so the alarm cannot switch the filter
+            // back on afterwards.
+            if (intent?.action == ACTION_TURN_OFF) {
+                scheduleAlarms.cancelAlarm()
+                lifecycleScope.launch {
+                    turnOffImmediately("intent", blunt = isEmergencyTurnOff(intent))
+                }
+            }
+            return START_NOT_STICKY
+        }
         ensurePreferencesObserved()
         when (intent?.action) {
             ACTION_DIRECT_BOOT_RESTORE -> lifecycleScope.launch {
@@ -247,6 +313,20 @@ class LumenService : LifecycleService() {
                     // changing the current filter state, so this is forced.
                     updateNotification(p, active, force = true)
                 }
+            }
+            ACTION_CHECK_OVERLAY -> lifecycleScope.launch {
+                // Auto's driver can change with no setting changing: a warm
+                // preset Night Light would clamp moves to the overlay once
+                // "display over other apps" is granted (C364). The controller
+                // re-reads only the overlay and reports whether that moved it.
+                if (!isUserUnlocked()) return@launch
+                val p = latestPrefs.get() ?: return@launch
+                if (!p.enabled || !engineController.refreshOverlayChoice(p)) return@launch
+                // The refresh may have waited on another resolve; apply what
+                // the settings say now, and nothing if they say off.
+                val fresh = latestPrefs.get()?.takeIf { it.enabled } ?: return@launch
+                val active = applyIfShouldBeActive(fresh)
+                updateNotification(fresh, active, force = true)
             }
             ACTION_RECONCILE_EXACT_ALARM -> lifecycleScope.launch {
                 if (isUserUnlocked()) {
@@ -397,16 +477,89 @@ class LumenService : LifecycleService() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            foregroundRefusalsInARow.set(0)
+            inForeground = foregroundHonoured()
+            if (!inForeground && !foregroundIgnoredLogged) {
+                foregroundIgnoredLogged = true
+                DiagnosticsLog.log(
+                    this,
+                    DiagnosticsLog.Level.WARN,
+                    DiagnosticsLog.Category.SERVICE,
+                    "startForeground ignored by Android; running in the background until a start lets it through"
+                )
+            }
         } catch (t: Throwable) {
-            // Android 12+ throws ForegroundServiceStartNotAllowedException if started from
-            // the wrong context. Log and bail rather than crashing the process.
             Log.e(tag, "startForeground failed: ${t.message}", t)
-            lifecycleScope.launch {
-                runCatching { prefs.update { it.copy(enabled = false) } }
-                    .onFailure { Log.w(tag, "Failed to roll back enabled state: ${it.message}") }
+            if (LumenServiceStarter.isForegroundStartNotAllowed(t)) {
+                onForegroundStartRefused()
+            } else {
+                // Anything else (a bad service type, a missing permission) is
+                // not going to change on its own, so retrying would only loop.
+                DiagnosticsLog.log(
+                    this,
+                    DiagnosticsLog.Level.ERROR,
+                    DiagnosticsLog.Category.SERVICE,
+                    "startForeground failed: ${t.javaClass.simpleName}; filter turned off"
+                )
+                lifecycleScope.launch {
+                    runCatching { prefs.update { it.copy(enabled = false) } }
+                        .onFailure { Log.w(tag, "Failed to roll back enabled state: ${it.message}") }
+                }
             }
             stopSelf()
         }
+    }
+
+    /**
+     * Whether Android really made this a foreground service. With the app's
+     * battery use set to Restricted, startForeground returns normally and is
+     * ignored (Android 17 logs "not allowed due to bg restriction"), so the
+     * service runs in the background while it believes otherwise. A record
+     * that isn't listed, or a query that fails, counts as foreground: the
+     * list only promises the caller's own services and proves nothing when
+     * it comes back empty.
+     */
+    @Suppress("DEPRECATION")
+    private fun foregroundHonoured(): Boolean {
+        val am = getSystemService(ActivityManager::class.java) ?: return true
+        val me = ComponentName(this, LumenService::class.java)
+        val record = runCatching { am.getRunningServices(Int.MAX_VALUE) }.getOrNull()
+            ?.firstOrNull { it.service == me && it.pid == Process.myPid() }
+            ?: return true
+        return record.foreground
+    }
+
+    /**
+     * Android 12+ refused the foreground start because the app is in the
+     * background. A sticky restart after a low-memory kill lands here with
+     * the user nowhere near the app, and turning the filter off then left the
+     * screen unfiltered until they noticed. The switch stays on instead and
+     * an alarm tries again; MainActivity also restarts it on the next visit.
+     */
+    private fun onForegroundStartRefused() {
+        foregroundStartBlocked = true
+        val refusals = foregroundRefusalsInARow.incrementAndGet()
+        if (refusals > ScheduleAlarmReceiver.MAX_BLOCKED_START_RETRIES) {
+            // A start the alarm itself got through and that was still
+            // refused here. Waking every minute would not change that.
+            DiagnosticsLog.log(
+                this,
+                DiagnosticsLog.Level.WARN,
+                DiagnosticsLog.Category.SERVICE,
+                "startForeground refused $refusals times; waiting for the app to open"
+            )
+            return
+        }
+        DiagnosticsLog.log(
+            this,
+            DiagnosticsLog.Level.WARN,
+            DiagnosticsLog.Category.SERVICE,
+            "startForeground refused; filter kept on, retry $refusals queued"
+        )
+        scheduleAlarms.scheduleBlockedStartRetry(
+            attempt = refusals,
+            delayMs = ScheduleAlarmReceiver.blockedStartRetryDelayMs(refusals - 1)
+        )
     }
 
     private val lastNotificationActive = AtomicReference<Boolean?>(null)
@@ -559,7 +712,7 @@ class LumenService : LifecycleService() {
                     putExtra(EXTRA_INTENSITY, state.intensity)
                     putExtra(EXTRA_DIM, state.dim)
                 },
-                "com.openlumen.permission.AUTOMATION"
+                automationPermission(this)
             )
         }.onFailure { Log.w(tag, "filter state broadcast failed: ${it.message}") }
     }
@@ -593,6 +746,9 @@ class LumenService : LifecycleService() {
      *
      * The light sensor acts as an "additional" trigger — it can engage the filter even
      * outside the user's schedule window, useful for dark-room sessions during the day.
+     *
+     * Outside both, the day filter (when it is on) keeps its own temperature on
+     * screen instead of identity; see [filterPhase].
      */
     private suspend fun applyIfShouldBeActive(
         p: Preferences,
@@ -606,13 +762,14 @@ class LumenService : LifecycleService() {
             thresholdLux = p.lightSensorLuxThreshold,
             lux = luxNow
         )
-        val shouldBeActive = shouldFilterBeActive(p, scheduleActive, lightActive)
-
-        // matrixFor applies the progressive ramp itself, so the service and
-        // the Home tab's readouts cannot disagree about what is on screen.
-        val matrix = if (shouldBeActive) matrixFor(p) else LumenMatrix.IDENTITY
+        val phase = filterPhase(p, mode, scheduleActive, lightActive)
+        val shouldBeActive = phase != FilterPhase.OFF
+        val matrix = phaseMatrix(p, phase)
+        // Day to evening and back is a schedule transition like off to on, so
+        // it fades; the gate alone would treat it as a slider move and jump.
+        val phaseChanged = filterPhaseTracker.changedTo(phase)
         directBootMirror.mirror(p, active = shouldBeActive, matrix = matrix)
-        engineController.applyIfNeeded(shouldBeActive, matrix, p.transitionDurationMs)
+        engineController.applyIfNeeded(shouldBeActive, matrix, p.transitionDurationMs, ramp = phaseChanged)
         // Always reschedule — the next transition time depends on the current mode and clock.
         if (reconcileExactAlarmPermission) {
             scheduleAlarms.rescheduleIfExactAlarmPermissionChanged(mode)
@@ -623,13 +780,76 @@ class LumenService : LifecycleService() {
     }
 
     /**
-     * Effective `LumenMatrix` for [p]. Delegates to
-     * `com.openlumen.diagnostics.MatrixPreview.matrixFor` so the service
-     * and any UI preview compute exactly the same target matrix. C61's
-     * blue-suppression indicator depends on this parity.
+     * Night Light, Extra Dim or colour inversion changed. On the SurfaceFlinger
+     * driver the system has just written, or is about to write, its own matrix
+     * over the filter, in both directions: switching Night Light off sends
+     * identity. Put the filter back once the system's write has landed.
      */
-    private fun matrixFor(p: Preferences): LumenMatrix =
-        com.openlumen.diagnostics.MatrixPreview.matrixFor(p)
+    private fun onSystemColorSettingsChanged() {
+        val state = systemColorWatcher.readState()
+        systemGrayscaleActive = state.systemGrayscale
+        if (engineController.activeEngineKind() != EngineKind.SURFACE_FLINGER) return
+        val conflicts = systemColorConflicts(engineController.activeEngineKind(), state)
+        DiagnosticsLog.log(
+            this,
+            DiagnosticsLog.Level.WARN,
+            DiagnosticsLog.Category.ENGINE,
+            "system colour settings changed; conflicts=${conflicts.joinToString().ifEmpty { "none" }}"
+        )
+        // A Night Light schedule has not written anything yet; the Home card
+        // names it, and the notification is kept for an actual overwrite.
+        val fresh = conflicts - reportedSystemConflicts - SystemColorConflict.NIGHT_LIGHT_SCHEDULED
+        reportedSystemConflicts = conflicts
+        if (fresh.isNotEmpty()) postSystemConflictNotification()
+        systemColorReassertJob?.cancel()
+        systemColorReassertJob = lifecycleScope.launch {
+            var waited = 0L
+            for (at in SystemColorSettingsWatcher.REASSERT_DELAYS_MS) {
+                delay(at - waited)
+                waited = at
+                engineController.reassertAfterSystemOverwrite()
+            }
+        }
+    }
+
+    /**
+     * Say once that a system feature started overwriting the filter. The
+     * filter is already being put back, so this is low importance and leads
+     * to the Home card, which names the setting and opens its screen. A
+     * conflict that stays on does not repeat; one that clears and returns
+     * does, because the user switched it back on.
+     */
+    private fun postSystemConflictNotification() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return@runCatching
+            val channelId = getString(R.string.notif_conflict_channel_id)
+            if (nm.getNotificationChannel(channelId) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        getString(R.string.notif_conflict_channel_name),
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply { description = getString(R.string.notif_conflict_channel_desc) }
+                )
+            }
+            val tapIntent = PendingIntent.getActivity(
+                this, 3,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(getString(R.string.notif_conflict_title))
+                .setContentText(getString(R.string.notif_conflict_text))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(getString(R.string.notif_conflict_text)))
+                .setContentIntent(tapIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            nm.notify(CONFLICT_NOTIFICATION_ID, notification)
+        }.onFailure { Log.w(tag, "system conflict notification: ${it.message}") }
+    }
 
     private fun ensurePreferencesObserved() {
         if (preferencesObserved || !isUserUnlocked()) return
@@ -637,8 +857,9 @@ class LumenService : LifecycleService() {
         // Before anything reads the automation surface: preferences restored
         // from another device carry that device's token, and the contract
         // everywhere else is that the token never leaves the device it was
-        // minted on.
-        lifecycleScope.launch {
+        // minted on. On IO: both calls touch a file, and onCreate is on the
+        // main thread.
+        lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 AutomationRestoreGuard.reconcile(this@LumenService, prefs)
                 AutomationRestoreGuard.claimInstall(this@LumenService)
@@ -649,6 +870,34 @@ class LumenService : LifecycleService() {
 
     private fun isUserUnlocked(): Boolean =
         (getSystemService(Context.USER_SERVICE) as? UserManager)?.isUserUnlocked != false
+
+    /**
+     * The secure-settings driver let go of rows something else changed (C346).
+     *
+     * The filter goes off rather than fighting for the rows back. The user
+     * reached into system Settings, Quick Settings or another app and set the
+     * value they want; it is already on screen and it is already right. Taking
+     * it back on the next ramp step is the defect this exists to end, so the
+     * only honest thing left is to stop claiming a filter is running when the
+     * thing rendering it now belongs to someone else, and to say so.
+     */
+    private suspend fun onSecureRowsReleased(released: Map<String, String>) {
+        if (released.isEmpty()) return
+        DiagnosticsLog.log(
+            this,
+            DiagnosticsLog.Level.WARN,
+            DiagnosticsLog.Category.ENGINE,
+            "secure rows changed outside OpenLumen, ownership released: " +
+                released.values.joinToString("; ")
+        )
+        if (!isUserUnlocked()) return
+        prefs.update { current ->
+            current.copy(
+                enabled = false,
+                secureRowsReleased = released.keys.sorted()
+            )
+        }
+    }
 
     private suspend fun restoreDirectBootState() {
         if (isUserUnlocked()) return
@@ -694,9 +943,31 @@ class LumenService : LifecycleService() {
                 .onFailure { Log.w(tag, "unregisterReceiver(SCREEN_OFF): ${it.message}") }
             screenStateReceiverRegistered = false
         }
+        systemColorWatcher.unregister()
+        systemColorReassertJob?.cancel()
+        inForeground = false
+        running = false
         engineController.cancelJobs()
         lightSubscription.cancel()
-        scheduleAlarms.cancelAlarm()
+        // Cancelling here would also cancel the retry a refused start queued.
+        if (!foregroundStartBlocked) scheduleAlarms.cancelAlarm()
+        // The app and the widget turn the filter off by writing enabled=false
+        // and then stopping this service, which cancels the preferences
+        // observer before it mirrors the change. The locked-boot copy then
+        // still said on, and the next reboot brought the tint back on the
+        // lock screen. Not on Main: DataStore runs a transform in its
+        // caller's context, so a mirror write the observer already queued
+        // there would wait behind a blocked Main, and this one behind it.
+        // The process outlives a stopped service, so the write lands.
+        if (isUserUnlocked()) {
+            ServiceStopScope.launch {
+                runCatching {
+                    withTimeoutOrNull(5_000L) {
+                        if (!prefs.flow.first().enabled) directBootMirror.markDisabled()
+                    }
+                }.onFailure { Log.w(tag, "direct-boot disable on stop failed: ${it.message}") }
+            }
+        }
         // Synchronously clear the engine — the lifecycleScope is about to be cancelled,
         // so a normal `launch { engine?.clear() }` would race with cancellation. We
         // block on a short timeout so we never hang shutdown if su is misbehaving.
@@ -730,6 +1001,40 @@ class LumenService : LifecycleService() {
 
     companion object {
         private const val NOTIFICATION_ID = 4242
+        private const val CONFLICT_NOTIFICATION_ID = 4243
+
+        /**
+         * Whether an instance in this process holds its foreground slot. A
+         * service runs in its app's process, so false also covers "not
+         * running at all" after the process was killed.
+         */
+        @Volatile var inForeground: Boolean = false
+            private set
+
+        /**
+         * Whether an instance in this process is up and owns the driver,
+         * foreground or not. [inForeground] misses one Android left running
+         * in the background, which still has a driver on the screen (C364).
+         */
+        @Volatile var running: Boolean = false
+            private set
+
+        /**
+         * Refused foreground starts since the last one that went through.
+         * Bounds the retries so a start that keeps being refused cannot keep
+         * waking the phone.
+         */
+        private val foregroundRefusalsInARow = AtomicInteger(0)
+
+        internal fun resetForegroundStateForTest() {
+            inForeground = false
+            running = false
+            foregroundRefusalsInARow.set(0)
+        }
+
+        internal fun markRunningForTest() {
+            running = true
+        }
 
         // Documented intent actions. Tied to roadmap candidates C13 (off),
         // C16 (cycle), and C70 (Tasker/automation). See docs/automation.md
@@ -748,6 +1053,13 @@ class LumenService : LifecycleService() {
         const val ACTION_SET_INTENSITY = "com.openlumen.action.SET_INTENSITY"
         const val ACTION_SET_DIM = "com.openlumen.action.SET_DIM"
         const val ACTION_DIRECT_BOOT_RESTORE = "com.openlumen.action.DIRECT_BOOT_RESTORE"
+
+        /**
+         * The app is back in front and "display over other apps" may have
+         * changed (C364). Not one of the documented actions above: only
+         * MainActivity sends it, and it is a no-op when nothing moved.
+         */
+        internal const val ACTION_CHECK_OVERLAY = "com.openlumen.action.CHECK_OVERLAY"
 
         const val EXTRA_PRESET_KEY = "com.openlumen.extra.PRESET_KEY"
         const val EXTRA_VALUE = "com.openlumen.extra.VALUE"
@@ -789,5 +1101,21 @@ class LumenService : LifecycleService() {
         const val EXTRA_INTENSITY = "com.openlumen.extra.INTENSITY"
         const val EXTRA_DIM = "com.openlumen.extra.DIM"
 
+        /**
+         * The signature permission [EVENT_FILTER_STATE_CHANGED] is scoped to.
+         * The manifest declares it as `${applicationId}.permission.AUTOMATION`,
+         * so the release keeps `com.openlumen.permission.AUTOMATION` and the
+         * debug build gets a name of its own instead of colliding with an
+         * installed release (INSTALL_FAILED_DUPLICATE_PERMISSION).
+         */
+        internal fun automationPermission(context: Context): String =
+            "${context.packageName}.permission.AUTOMATION"
+
     }
 }
+
+/**
+ * Work onDestroy hands off so it is not cut short by the service's own scope
+ * being cancelled and does not block Main while it waits on a store.
+ */
+private val ServiceStopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

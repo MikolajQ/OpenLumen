@@ -155,7 +155,14 @@ class PreferencesStore(
      */
     suspend fun exportTo(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val current = flow.first().copy(automationEnabled = false, automationToken = "")
+            val current = flow.first().copy(
+                automationEnabled = false,
+                automationToken = "",
+                secureRowsReleased = emptyList(),
+                // C287: which apps are gray here, and the Shizuku that keeps
+                // them gray, belong to this phone.
+                appSaturation = emptyMap()
+            )
             val body = json.encodeToString(Preferences.serializer(), current)
             context.contentResolver.openOutputStream(uri, "wt").use { out ->
                 checkNotNull(out) { "openOutputStream returned null for $uri" }
@@ -362,7 +369,11 @@ class PreferencesStore(
         transitionDurationMs = p.transitionDurationMs.coerceIn(0L, Preferences.TRANSITION_MAX_MS),
         contrast = p.contrast.finiteIn(Preferences.CONTRAST_MIN, Preferences.CONTRAST_MAX, default = 1.0f),
         savedProfiles = sanitizeProfiles(p.savedProfiles),
-        automationToken = AutomationToken.sanitize(p.automationToken)
+        automationToken = AutomationToken.sanitize(p.automationToken),
+        // One entry per row the driver can hold. A hand-edited or corrupt blob
+        // does not get to grow the notice without bound.
+        secureRowsReleased = p.secureRowsReleased.filter { it.isNotBlank() }.distinct().take(3),
+        appSaturation = sanitizeAppSaturation(p.appSaturation)
     )
 
     private fun sanitizeImport(p: Preferences, enabled: Boolean = p.enabled): ImportSummary =
@@ -382,7 +393,15 @@ class PreferencesStore(
                 preferences = sanitize(
                     summary.preferences.copy(
                         automationEnabled = current.automationEnabled,
-                        automationToken = current.automationToken
+                        automationToken = current.automationToken,
+                        // C346: which secure rows this phone handed back is a
+                        // fact about this phone. Importing another device's
+                        // list would raise a notice about rows nothing here
+                        // ever held.
+                        secureRowsReleased = current.secureRowsReleased,
+                        // C287: another phone's list names apps this one may
+                        // not have, and nothing here applied them.
+                        appSaturation = current.appSaturation
                     ),
                     enabled = current.enabled
                 ),
@@ -431,7 +450,7 @@ class PreferencesStore(
         matrixBb = m.matrixBb.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 1f)
     )
 
-    private fun sanitizeSchedule(s: ScheduleDto): ScheduleDto = normalizeEqualFixedTimeSchedule(s.copy(
+    private fun sanitizeSchedule(s: ScheduleDto): ScheduleDto = normalizeEqualFixedTimeSchedule(sanitizeDayFilterFields(sanitizeAutoLocationFields(s.copy(
         startHour = s.startHour.coerceIn(0, 23),
         startMinute = s.startMinute.coerceIn(0, 59),
         endHour = s.endHour.coerceIn(0, 23),
@@ -447,7 +466,7 @@ class PreferencesStore(
         } else {
             1f
         }
-    ))
+    ))))
 
     /**
      * Bounds: name non-blank + ≤ 48 chars; library size capped at 32
@@ -552,3 +571,17 @@ internal fun droppedDuplicateProfileNames(list: List<NamedProfile>): List<String
         }
     return droppedEarlier.asReversed().distinct()
 }
+
+/**
+ * C287. Each key ends up as an argument to a command run through Shizuku, so
+ * only a well-formed package name survives, levels stay in range, and a
+ * hand-edited blob cannot grow the list past [Preferences.APP_SATURATION_MAX_APPS].
+ */
+internal fun sanitizeAppSaturation(levels: Map<String, Int>): Map<String, Int> =
+    levels.entries
+        .filter { (packageName, _) -> packageName.length <= MAX_PACKAGE_NAME_CHARS && PACKAGE_NAME.matches(packageName) }
+        .take(Preferences.APP_SATURATION_MAX_APPS)
+        .associate { (packageName, level) -> packageName to level.coerceIn(0, Preferences.APP_SATURATION_FULL) }
+
+private const val MAX_PACKAGE_NAME_CHARS = 255
+private val PACKAGE_NAME = Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+""")

@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
@@ -61,14 +62,27 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.openlumen.diagnostics.DiagnosticsLog
 import com.openlumen.R
 import com.openlumen.diagnostics.MatrixPreview
+import com.openlumen.engine.EngineKind
 import com.openlumen.engine.Kelvin
 import com.openlumen.engine.Presets
-import com.openlumen.prefs.EngineKindDto
 import com.openlumen.presetLabel
 import com.openlumen.ui.components.PreferencesPlaceholder
 import com.openlumen.ui.components.LumenOutlinedButton
 import com.openlumen.ui.components.LumenSwitch
+import com.openlumen.service.BlockedForegroundStartRecovery
+import com.openlumen.service.BlockedStartNotice
+import com.openlumen.ui.components.BlockedStartNoticeCard
+import com.openlumen.ui.components.BlockedStartUi
+import com.openlumen.ui.components.ExactAlarmPromptCard
 import com.openlumen.ui.components.OverlayPermissionCard
+import com.openlumen.ui.components.SystemColorConflictCard
+import com.openlumen.ui.components.expectedEngineKind
+import com.openlumen.ui.components.nightLightClampFor
+import com.openlumen.engine.DriverProbe
+import com.openlumen.prefs.Preferences
+import com.openlumen.prefs.effectiveMatrix
+import com.openlumen.service.dayFilterTarget
+import com.openlumen.service.driverTargets
 import com.openlumen.ui.components.labeledSliderSemantics
 import com.openlumen.ui.components.lumenSliderColors
 import com.openlumen.ui.theme.lumenChannelColors
@@ -89,7 +103,8 @@ private const val DIM_FINE_STEP: Float = 0.005f
 @Composable
 fun HomeScreen(
     vm: OpenLumenScreenModel = hiltViewModel<OpenLumenViewModel>(),
-    enableSystemActions: Boolean = true
+    enableSystemActions: Boolean = true,
+    blockedStart: BlockedStartUi? = null
 ) {
     val prefs by vm.state.collectAsStateWithLifecycle()
     // Nothing to draw yet. Without this the first frame after a cold start
@@ -258,23 +273,61 @@ fun HomeScreen(
     LaunchedEffect(prefs.customMatrix.gammaG) { gammaG = prefs.customMatrix.gammaG }
     LaunchedEffect(prefs.customMatrix.gammaB) { gammaB = prefs.customMatrix.gammaB }
 
+    // A refused tile or widget start, until it is retried or the filter is
+    // turned off. The notice sits at the top, so a Home that was already open
+    // and scrolled down is brought back up to it.
+    val shownBlockedStart = blockedStart?.takeIf { it.notice.visible }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(shownBlockedStart?.notice?.id) {
+        if (shownBlockedStart != null) scrollState.animateScrollTo(0)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(topLevelScrollPadding()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (shownBlockedStart != null) {
+            BlockedStartNoticeCard(
+                notice = shownBlockedStart.notice,
+                onRetry = shownBlockedStart.onRetry
+            )
+        }
         // The overlay-permission card is only relevant if the active engine
         // selection actually needs the rootless overlay path. A root user who
         // pinned SurfaceFlinger or KCAL doesn't need SYSTEM_ALERT_WINDOW and
         // shouldn't see a permission nag. "Auto" is treated as "might use
         // overlay" because the driver probe is the only thing that knows
         // whether a higher-rank engine is actually available, and the
-        // probe runs off the UI thread.
-        val overlayCardRelevant =
-            prefs.engine == EngineKindDto.Auto || prefs.engine == EngineKindDto.Overlay
+        // probe runs off the UI thread. The blocked-start notice carries the
+        // same settings route when it is waiting on that permission.
+        val overlayCardRelevant = BlockedForegroundStartRecovery.overlayNeeded(prefs.engine) &&
+            shownBlockedStart?.notice?.phase != BlockedStartNotice.Phase.NeedsOverlay
         OverlayPermissionCard(requiredByActiveEngine = overlayCardRelevant)
+        // Reads AlarmManager state, which previews and screenshots don't have.
+        if (enableSystemActions) {
+            ExactAlarmPromptCard(
+                filterEnabled = prefs.enabled,
+                mode = prefs.schedule.mode,
+                onGranted = { vm.reconcileExactAlarmPermission() }
+            )
+        }
+
+        // Only while the filter is on: with it off, the system's Night Light
+        // is not overwriting anything and is what the user asked for.
+        val probes by vm.probes.collectAsStateWithLifecycle()
+        val expectedEngine = expectedEngineKind(
+            prefs.engine,
+            prefs.forcePinnedEngine,
+            probes,
+            driverTargets(prefs)
+        )
+        if (prefs.enabled) {
+            SystemColorConflictCard(engine = expectedEngine)
+            NightLightRangeCard(prefs = prefs, probes = probes, presetLabel = activePresetLabel)
+        }
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -382,10 +435,15 @@ fun HomeScreen(
             Column(Modifier.padding(16.dp)) {
                 val intensityPct = (intensityDraft * 100).toInt()
                 val intensityState = stringResource(R.string.home_percent_state, intensityPct)
-                Text(stringResource(R.string.home_intensity), style = MaterialTheme.typography.titleMedium)
+                // The slider below speaks its own name and value, so its
+                // visible label and value stay out of the accessibility tree
+                // instead of costing two extra TalkBack stops each.
+                Text(stringResource(R.string.home_intensity), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Text(stringResource(R.string.home_percent_value, intensityPct),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Slider(
                     value = intensityDraft,
                     onValueChange = { intensityDraft = it.coerceIn(0f, 1f) },
@@ -409,10 +467,12 @@ fun HomeScreen(
                 val dimPctF = dimDraft * 100f
                 val dimPct = dimPctF.toInt()
                 val dimState = stringResource(R.string.home_percent_state, dimPct)
-                Text(stringResource(R.string.home_dim), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.home_dim), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Text(stringResource(R.string.home_dim_value_precise, dimPctF),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Slider(
                     value = dimDraft,
                     onValueChange = { dimDraft = it.coerceIn(0f, 0.95f) },
@@ -447,7 +507,10 @@ fun HomeScreen(
                             .widthIn(min = 56.dp)
                             .semantics { contentDescription = fineDecLabel }
                     ) {
-                        Text("−", style = MaterialTheme.typography.titleMedium)
+                        // The glyph would otherwise merge into the button's
+                        // name, so TalkBack read "Decrease dim ... minus".
+                        Text("−", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.clearAndSetSemantics {})
                     }
                     Text(
                         stringResource(R.string.home_dim_fine_hint),
@@ -465,16 +528,19 @@ fun HomeScreen(
                             .widthIn(min = 56.dp)
                             .semantics { contentDescription = fineIncLabel }
                     ) {
-                        Text("+", style = MaterialTheme.typography.titleMedium)
+                        Text("+", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.clearAndSetSemantics {})
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
                 val contrastState = stringResource(R.string.home_contrast_state, contrastDraft)
-                Text(stringResource(R.string.home_contrast), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.home_contrast), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Text(stringResource(R.string.home_contrast_value, contrastDraft),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Slider(
                     value = contrastDraft,
                     onValueChange = {
@@ -511,8 +577,14 @@ fun HomeScreen(
                 )
 
                 Spacer(Modifier.height(8.dp))
+                // The whole row is the switch, as on the Night card, so
+                // TalkBack reads title, subtitle and state as one stop.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().toggleable(
+                        value = prefs.amoledBlackClamp,
+                        role = Role.Switch,
+                        onValueChange = vm::setAmoledBlackClamp
+                    ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -526,11 +598,45 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val amoledLabel = stringResource(R.string.home_amoled_clamp_title)
                     LumenSwitch(
                         checked = prefs.amoledBlackClamp,
-                        onCheckedChange = vm::setAmoledBlackClamp,
-                        modifier = Modifier.semantics { contentDescription = amoledLabel }
+                        onCheckedChange = null
+                    )
+                }
+
+                // Grayscale under the tint (#32). The overlay and KCAL can only
+                // scale the channels, so say so rather than show a switch that
+                // seems to do nothing.
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().toggleable(
+                        value = prefs.grayscale,
+                        role = Role.Switch,
+                        onValueChange = vm::setGrayscale
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.home_grayscale_title),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            stringResource(R.string.home_grayscale_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (expectedEngine == EngineKind.OVERLAY || expectedEngine == EngineKind.KCAL) {
+                            Text(
+                                stringResource(R.string.home_grayscale_unsupported),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    LumenSwitch(
+                        checked = prefs.grayscale,
+                        onCheckedChange = null
                     )
                 }
             }
@@ -571,11 +677,11 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.home_preview), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.size(8.dp))
-                    val previewLabel = stringResource(R.string.home_preview)
+                    // No name on the swatch: the "Preview" text beside it is
+                    // already read, and naming both made TalkBack say it twice.
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .semantics { contentDescription = previewLabel }
                             .background(
                                 color = Color(
                                     red = customR.coerceIn(0f, 1f),
@@ -596,11 +702,13 @@ fun HomeScreen(
         Card(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 val kelvinState = stringResource(R.string.home_kelvin_state, kelvinSliderK)
-                Text(stringResource(R.string.home_kelvin_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.home_kelvin_title), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clearAndSetSemantics {})
                 Text(
                     stringResource(R.string.home_kelvin_value, kelvinSliderK),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics {}
                 )
                 Slider(
                     value = kelvinSliderK.toFloat(),
@@ -675,6 +783,57 @@ private fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/**
+ * C364. When the System Night Light driver runs anyway (pinned, or Auto with
+ * no overlay permission to fall back on), the system clamps every temperature
+ * to its own range. This names the warmth it will actually show for the preset
+ * and the day filter; with nothing clamped it draws nothing.
+ */
+@Composable
+private fun NightLightRangeCard(
+    prefs: Preferences,
+    probes: List<DriverProbe.Probe>,
+    presetLabel: String
+) {
+    val preset = nightLightClampFor(prefs, probes, prefs.effectiveMatrix())
+    val day = dayFilterTarget(prefs)?.let { nightLightClampFor(prefs, probes, it) }
+    if (preset == null && day == null) return
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            preset?.let {
+                Text(
+                    stringResource(
+                        R.string.night_light_range_preset,
+                        it.range.first,
+                        it.range.last,
+                        presetLabel,
+                        it.shownKelvin
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            day?.let {
+                Text(
+                    stringResource(
+                        R.string.night_light_range_day,
+                        it.range.first,
+                        it.range.last,
+                        it.shownKelvin
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun GammaSlider(
     label: String,
@@ -684,7 +843,9 @@ private fun GammaSlider(
     onChange: (Float) -> Unit,
     onChangeFinished: () -> Unit
 ) {
-    val gammaState = stringResource(R.string.home_gamma_state, label, value)
+    // The slider carries the full name ("Red gamma"), so the state is the bare
+    // value and the one-letter label beside it stays out of TalkBack's path.
+    val gammaState = stringResource(R.string.home_gamma_value, value)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -692,7 +853,8 @@ private fun GammaSlider(
                 .background(color = track, shape = RoundedCornerShape(4.dp))
         )
         Spacer(Modifier.size(8.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {})
         Slider(
             value = value,
             onValueChange = onChange,
@@ -708,9 +870,9 @@ private fun GammaSlider(
             colors = lumenSliderColors(track)
         )
         Text(
-            stringResource(R.string.home_gamma_value, value),
+            gammaState,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.widthIn(min = 44.dp),
+            modifier = Modifier.widthIn(min = 44.dp).clearAndSetSemantics {},
             textAlign = TextAlign.End,
             maxLines = 1
         )
@@ -727,7 +889,7 @@ private fun RgbSlider(
     onChangeFinished: () -> Unit
 ) {
     val percent = (value * 100).toInt()
-    val rgbState = stringResource(R.string.home_rgb_state, label, percent)
+    val rgbState = stringResource(R.string.home_percent_state, percent)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -735,7 +897,8 @@ private fun RgbSlider(
                 .background(color = track, shape = RoundedCornerShape(4.dp))
         )
         Spacer(Modifier.size(8.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {})
         Slider(
             value = value,
             onValueChange = onChange,
@@ -753,7 +916,7 @@ private fun RgbSlider(
         Text(
             stringResource(R.string.home_rgb_value, percent),
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.widthIn(min = 32.dp),
+            modifier = Modifier.widthIn(min = 32.dp).clearAndSetSemantics {},
             textAlign = TextAlign.End,
             maxLines = 1
         )

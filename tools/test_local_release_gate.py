@@ -86,6 +86,37 @@ Verified using v2 scheme (APK Signature Scheme v2): false
             with self.assertRaises(gate.GateError):
                 gate.assert_no_banned_permissions(manifest)
 
+    def test_manifest_permission_scan_accepts_coarse_location(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "AndroidManifest.xml"
+            manifest.write_text(
+                """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+                </manifest>""",
+                encoding="utf-8",
+            )
+
+            gate.assert_no_banned_permissions(manifest)
+
+    def test_manifest_permission_scan_rejects_fine_and_background_location(self):
+        for permission in (
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.ACCESS_BACKGROUND_LOCATION",
+        ):
+            with self.subTest(permission=permission), tempfile.TemporaryDirectory() as tmp:
+                manifest = Path(tmp) / "AndroidManifest.xml"
+                manifest.write_text(
+                    f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+                    <uses-permission android:name="{permission}" />
+                    </manifest>""",
+                    encoding="utf-8",
+                )
+
+                with self.assertRaises(gate.GateError) as raised:
+                    gate.assert_no_banned_permissions(manifest)
+                self.assertIn(permission, str(raised.exception))
+
     def test_backup_rules_require_encryption_for_cloud_datastore(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -355,6 +386,22 @@ Verified using v2 scheme (APK Signature Scheme v2): false
 
         self.assertEqual(gate.apksigner_certificate_sha256(output), digest)
         self.assertIsNone(gate.apksigner_certificate_sha256("no certificate here"))
+
+    def test_the_certificate_digest_is_read_out_of_per_scheme_apksigner_output(self):
+        # Build-tools 37 prints a block per signature scheme, where the key's
+        # own digest sits next to the certificate's and must not be taken.
+        digest = "cd" * 32
+        output = (
+            "Number of signers: 1\n"
+            "V3.0 Signer: certificate DN: CN=OpenLumen\n"
+            f"V3.0 Signer: certificate SHA-256 digest: {digest}\n"
+            f"V3.0 Signer: public key SHA-256 digest: {'ef' * 32}\n"
+        )
+
+        self.assertEqual(gate.apksigner_certificate_sha256(output), digest)
+        self.assertIsNone(
+            gate.apksigner_certificate_sha256(f"V3.0 Signer: public key SHA-256 digest: {digest}\n")
+        )
 
     def test_advisory_report_preserves_osv_severity(self):
         with patch.object(

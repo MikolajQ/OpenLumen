@@ -163,6 +163,9 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // Tests pinned to SDK 36+ need this for Robolectric's
+                // ApplicationSharedMemory setup on JDK 17+.
+                it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
             }
         }
     }
@@ -220,15 +223,19 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
+    // C254: optional Shizuku grant of WRITE_SECURE_SETTINGS.
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+
     screenshotTestImplementation(libs.screenshot.validation.api)
     screenshotTestImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.robolectric)
-    // Robolectric drags in an older bcprov. Test scope only, but a resolved
-    // coordinate with a critical advisory is still a resolved coordinate.
-    testImplementation(libs.bouncycastle.prov)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
+    // Drives the widgets' Glance content in a test composition, so a test
+    // can change the preferences under a widget that is already showing.
+    testImplementation(libs.androidx.glance.appwidget.testing)
 }

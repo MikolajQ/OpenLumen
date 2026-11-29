@@ -1,7 +1,7 @@
 [versions]
 agp = "9.2.1"
-kotlin = "2.4.10"
-ksp = "2.3.11"
+kotlin = "2.4.21"
+ksp = "2.3.14"
 compose-bom = "2026.05.00"
 activity-compose = "1.13.0"
 lifecycle = "2.10.0"
@@ -18,12 +18,10 @@ glance = "1.2.0"
 work = "2.11.2"
 screenshot = "0.0.1-alpha15"
 roborazzi = "1.73.0"
-robolectric = "4.16.1"
-# Robolectric 4.16.1 pulls bcprov-jdk18on 1.81, which carries
-# GHSA-574f-3g2m-x479 (critical) and GHSA-c3fc-8qff-9hwx. Both are fixed in
-# 1.84. Test scope only, but the release gate queries every resolved
-# coordinate, so it has to be pinned rather than explained away.
-bouncycastle = "1.84"
+robolectric = "4.17"
+# Optional on-device grant of WRITE_SECURE_SETTINGS (C254). MIT. A local
+# binder client only; it adds no permission beyond its own API_V23 marker.
+shizuku = "13.1.5"
 
 junit = "4.13.2"
 truth = "1.4.5"
@@ -31,7 +29,6 @@ truth = "1.4.5"
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
 truth = { module = "com.google.truth:truth", version.ref = "truth" }
-bouncycastle-prov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 
 androidx-core = { module = "androidx.core:core", version.ref = "core" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
@@ -56,6 +53,7 @@ robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectr
 
 androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
 androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
+androidx-glance-appwidget-testing = { module = "androidx.glance:glance-appwidget-testing", version.ref = "glance" }
 androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
@@ -66,6 +64,8 @@ androidx-datastore = { module = "androidx.datastore:datastore", version.ref = "d
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinx-coroutines" }
+shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
+shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
