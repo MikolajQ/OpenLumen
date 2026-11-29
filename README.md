@@ -53,6 +53,44 @@ and four runtime-selectable display drivers.
 
 ---
 
+## Install this fork (F-Droid repository)
+
+This fork publishes its own builds of the
+[`miq` branch](https://github.com/MikolajQ/OpenLumen/tree/miq): upstream
+OpenLumen plus fork changes such as the Ruby and Honey presets, smooth fades
+and following the schedule on the lock screen after a reboot. Requires
+Android 8.0 or newer.
+
+<p align="center">
+  <a href="https://mikolajq.github.io/OpenLumen/repo?fingerprint=256032AE5C0EC3BBE046FABA959B34B14E76F20964E63C498D56180C1B0F9D5A">
+    <img width="260" src="docs/fork/fdroid-repo-qr.png" alt="QR code of the fork's F-Droid repository" />
+  </a>
+</p>
+
+Repository address:
+
+```
+https://mikolajq.github.io/OpenLumen/repo?fingerprint=256032AE5C0EC3BBE046FABA959B34B14E76F20964E63C498D56180C1B0F9D5A
+```
+
+1. Install [F-Droid](https://f-droid.org/) or another client for F-Droid
+   repositories, such as Droid-ify or Neo Store.
+2. Scan the QR code with the phone, or in F-Droid open **Settings →
+   Repositories → +** and paste the address above. Menu names differ between
+   clients and versions.
+3. Check that the fingerprint is
+   `256032AE5C0EC3BBE046FABA959B34B14E76F20964E63C498D56180C1B0F9D5A`,
+   add the repository and refresh.
+4. Search for **OpenLumen** and install the version ending in `-miqN` from
+   **OpenLumen (MikolajQ fork)**.
+
+> **Coming from the original OpenLumen?** The fork uses the same application
+> ID but a different signing key, so it cannot be installed over it. Export or
+> note your settings, uninstall the original, then install the fork.
+> Uninstalling removes the app's data and granted permissions.
+
+---
+
 ## Why OpenLumen?
 
 - **Three of four drivers work below the app layer**, so the tint covers the whole screen, passes touches through and leaves screenshots untinted.
