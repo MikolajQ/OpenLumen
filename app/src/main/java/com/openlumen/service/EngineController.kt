@@ -344,11 +344,22 @@ internal class EngineController(
      * jump is immediate because the screen is already showing the wrong colour,
      * and it goes through the driver's [ColorEngine.reassert] because
      * SurfaceFlinger ignores a matrix equal to the one it holds.
+     *
+     * A fade under way is not cut short. The passes after the screen turns on
+     * come 200 ms into the fade that catches up with a phase changed in the
+     * dark, and jumping to the target there is the jump the fade is for. The
+     * frame on screen is sent again instead and the fade carries on: each of
+     * its frames is a new matrix that SurfaceFlinger takes, so the last one
+     * puts the target back by itself.
      */
     suspend fun reassertAfterSystemOverwrite(): Boolean {
         if (engine?.kind != EngineKind.SURFACE_FLINGER) return false
         val target = applyGate.committedActiveTarget() ?: return false
         return rampMutex.withLock {
+            if (transitionJob?.isActive == true) {
+                val frame = lastApplied ?: return@withLock false
+                return@withLock applyOnce(frame, reassert = true)
+            }
             cancelTransitionLocked()
             val ok = applyOnce(target, reassert = true)
             if (ok) applyGate.commit(shouldBeActive = true, matrix = target) else applyGate.reset()

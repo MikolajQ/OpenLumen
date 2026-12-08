@@ -505,6 +505,34 @@ class EngineControllerBehaviourTest {
         assertThat(surfaceFlinger.calls).containsExactly("apply", "reassert", "apply").inOrder()
     }
 
+    @Test fun `a re-assert during a fade sends the frame on screen and lets the fade finish`() {
+        // After the screen turns on, a phase changed in the dark is caught up
+        // with a fade, and the first re-assert pass comes 200 ms into it.
+        // Jumping to the target there would undo the fade.
+        val surfaceFlinger = RecordingEngine(EngineKind.SURFACE_FLINGER)
+        val controller = controllerFor(surfaceFlinger)
+
+        val reasserted = runBlocking {
+            controller.ensureEngineFor(prefsFor(EngineKindDto.SurfaceFlinger))
+            controller.applyIfNeeded(true, Presets.NIGHT, transitionDurationMs = 0)
+            controller.applyIfNeeded(true, Presets.RUBY, transitionDurationMs = 1_500, ramp = true)
+            waitUntil { surfaceFlinger.applied.size >= 3 }
+            controller.reassertAfterSystemOverwrite()
+        }
+
+        assertThat(reasserted).isTrue()
+        waitUntil { surfaceFlinger.applied.lastOrNull() == Presets.RUBY }
+        val reassertAt = surfaceFlinger.calls.indexOf("reassert")
+        assertThat(reassertAt).isGreaterThan(0)
+        // A frame between the two presets, not a jump to the target ...
+        val sent = surfaceFlinger.applied[reassertAt]
+        assertThat(sent).isNotEqualTo(Presets.RUBY)
+        assertThat(sent).isNotEqualTo(Presets.NIGHT)
+        // ... and the fade went on after it.
+        assertThat(surfaceFlinger.calls.drop(reassertAt + 1)).contains("apply")
+        assertThat(surfaceFlinger.calls.count { it == "reassert" }).isEqualTo(1)
+    }
+
     @Test fun `a system overwrite leaves an inactive filter alone`() {
         // With the filter off, the system's Night Light is what the user wants.
         val surfaceFlinger = RecordingEngine(EngineKind.SURFACE_FLINGER)
