@@ -679,6 +679,32 @@ class EngineControllerBehaviourTest {
         assertThat(secureSettings.frames).isEqualTo(3)
     }
 
+    @Test fun `a change between light and inverted lightness jumps instead of fading`() {
+        // Half way from identity to Smart Dark every gray is 0.5: no contrast.
+        val mid = LumenMatrix.IDENTITY.lerp(Presets.SMART_DARK, 0.5f).toSurfaceFlinger16()
+        for (out in 0..2) {
+            assertThat(mid[out] + mid[4 + out] + mid[8 + out]).isWithin(1e-4f).of(0f)
+            assertThat(mid[12 + out]).isWithin(1e-4f).of(0.5f)
+        }
+        for (from in listOf(LumenMatrix.IDENTITY, Presets.NIGHT, Presets.RUBY)) {
+            assertThat(EngineController.planFade(from, Presets.SMART_DARK, 1_000, minFrameMs = 50).frames).isEqualTo(1)
+            assertThat(EngineController.planFade(Presets.SMART_DARK, from, 1_000, minFrameMs = 50).frames).isEqualTo(1)
+        }
+        // Smart Dark to a dimmer Smart Dark keeps its fade.
+        val dimmer = Presets.SMART_DARK.copy(dim = 0.3f)
+        assertThat(EngineController.planFade(Presets.SMART_DARK, dimmer, 1_000, minFrameMs = 50).frames).isGreaterThan(1)
+
+        val engine = RecordingEngine(EngineKind.OVERLAY)
+        val controller = controllerFor(engine)
+        runBlocking {
+            controller.ensureEngineFor(prefsFor(EngineKindDto.Overlay))
+            controller.assumeIdentityOnScreen()
+            controller.applyIfNeeded(true, Presets.SMART_DARK, transitionDurationMs = 300)
+        }
+        waitUntil { engine.applied.lastOrNull() == Presets.SMART_DARK }
+        assertThat(engine.applied).containsExactly(Presets.SMART_DARK)
+    }
+
     @Test fun `the fade curve eases in and out`() {
         assertThat(EngineController.easeInOut(0f)).isEqualTo(0f)
         assertThat(EngineController.easeInOut(0.5f)).isEqualTo(0.5f)

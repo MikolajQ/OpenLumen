@@ -9,6 +9,9 @@ import com.openlumen.engine.DisplayEmergencyReset
 import com.openlumen.engine.DriverProbe
 import com.openlumen.engine.EngineResult
 import com.openlumen.engine.EngineKind
+import com.openlumen.engine.LUMA_B
+import com.openlumen.engine.LUMA_G
+import com.openlumen.engine.LUMA_R
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Presets
 import com.openlumen.engine.Su
@@ -878,6 +881,13 @@ internal class EngineController(
          * Frames for a fade from [from] to [to]: enough that no coefficient of
          * the compositor's matrix moves more than [FADE_STEP] per frame on
          * average, and no more than [minFrameMs] allows in [durationMs].
+         *
+         * One frame, a jump, between a matrix that keeps light light and one
+         * that turns it dark (Smart Dark). Every straight path between the two
+         * crosses a matrix under which all grays come out equally bright: at
+         * the midpoint from identity to Smart Dark white and black are both
+         * 0.5 and text has no contrast left. A schedule transition of several
+         * minutes would hold that unreadable screen for a minute or more.
          */
         internal fun planFade(
             from: LumenMatrix,
@@ -887,12 +897,27 @@ internal class EngineController(
         ): FadePlan {
             val a = from.toSurfaceFlinger16()
             val b = to.toSurfaceFlinger16()
+            if (lightnessSlope(a) * lightnessSlope(b) < 0f) {
+                return FadePlan(frames = 1, frameMs = durationMs.coerceAtLeast(1L))
+            }
             var delta = abs(from.effectiveDim - to.effectiveDim)
             for (i in a.indices) delta = maxOf(delta, abs(a[i] - b[i]))
             val byChange = ceil(delta / FADE_STEP).toInt()
             val byTime = (durationMs / minFrameMs.coerceAtLeast(1L)).toInt()
             val frames = minOf(byChange, byTime, MAX_FADE_FRAMES).coerceAtLeast(1)
             return FadePlan(frames = frames, frameMs = (durationMs / frames).coerceAtLeast(1L))
+        }
+
+        /**
+         * How much brighter a gray comes out per unit of gray put in, from a
+         * column-major compositor matrix: positive for a filter that keeps
+         * light light, negative for one that inverts lightness.
+         */
+        private fun lightnessSlope(m: FloatArray): Float {
+            val luma = floatArrayOf(LUMA_R, LUMA_G, LUMA_B)
+            var slope = 0f
+            for (out in 0..2) for (input in 0..2) slope += luma[out] * m[input * 4 + out]
+            return slope
         }
 
         /** Smoothstep: slow at both ends, fastest in the middle. */
