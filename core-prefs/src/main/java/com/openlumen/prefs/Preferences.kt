@@ -443,12 +443,12 @@ data class Preferences(
         val DEFAULT_FAVORITES: List<String> = listOf("night", "amber", "red", "deep")
 
         /**
-         * Upper bound on smooth-transition duration. 30 minutes matches the
-         * longest sensible ramp for a sunset/sunrise transition and prevents
+         * Upper bound on smooth-transition duration. An hour covers a slow
+         * dusk after sunset, and the bound still prevents
          * an imported profile from pinning the service into a multi-hour
          * interpolation loop.
          */
-        const val TRANSITION_MAX_MS: Long = 30L * 60 * 1000
+        const val TRANSITION_MAX_MS: Long = 60L * 60 * 1000
 
         /** One second: long enough to read as a fade, short enough not to wait for. */
         const val DEFAULT_FADE_MS: Long = 1_000L

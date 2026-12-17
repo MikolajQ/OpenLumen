@@ -110,6 +110,9 @@ internal object FilterStatusNotification {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            // Nothing to do here while the phone is locked, so a secure lock
+            // screen leaves it out; it is back the moment the phone unlocks.
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
         val paused = content.pausedUntilMs
         if (paused != null) {
             // The header counts down to the end of the pause by itself.

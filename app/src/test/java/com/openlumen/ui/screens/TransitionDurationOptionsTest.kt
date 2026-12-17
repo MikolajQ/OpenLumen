@@ -20,7 +20,8 @@ class TransitionDurationOptionsTest {
 
     @Test fun `1 and 3 minutes sit between 30 seconds and 5 minutes`() {
         assertThat(TRANSITION_PRESET_DURATIONS_MS)
-            .containsExactly(0L, 30_000L, minute, 3 * minute, 5 * minute, 15 * minute, 30 * minute)
+            .containsExactly(0L, 30_000L, minute, 3 * minute, 5 * minute, 15 * minute, 30 * minute,
+                45 * minute, 60 * minute)
             .inOrder()
     }
 
@@ -40,7 +41,7 @@ class TransitionDurationOptionsTest {
     }
 
     @Test fun `sliding custom onto a preset value keeps custom selected`() {
-        // The slider's own ends are presets (1 and 30 minutes). Without this
+        // The slider's own ends are presets (1 minute and 1 hour). Without this
         // the slider would vanish the moment the user let go at either end.
         for (ms in listOf(minute, 3 * minute, 15 * minute, 30 * minute)) {
             assertThat(isCustomTransitionSelected(ms, customChosen = true)).isTrue()

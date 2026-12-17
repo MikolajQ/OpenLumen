@@ -64,6 +64,11 @@ class FilterStatusNotificationTest {
         assertThat(paused.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)).isTrue()
     }
 
+    @Test fun `a secure lock screen hides the status`() {
+        val n = build(FilterStatusNotification.Content("t", "x", canPause = true))
+        assertThat(n.visibility).isEqualTo(Notification.VISIBILITY_SECRET)
+    }
+
     @Test fun `no bar without an intensity`() {
         val n = build(FilterStatusNotification.Content("t", "x", canPause = true))
         assertThat(n.bigContentView).isNull()

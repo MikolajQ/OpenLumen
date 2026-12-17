@@ -1248,7 +1248,9 @@ internal val TRANSITION_PRESET_DURATIONS_MS: List<Long> = listOf(
     3L * 60_000L,
     5L * 60_000L,
     15L * 60_000L,
-    30L * 60_000L
+    30L * 60_000L,
+    45L * 60_000L,
+    60L * 60_000L
 )
 
 internal fun transitionPresetLabelRes(durationMs: Long, fadeDurationMs: Long = 0L): Int = when (durationMs) {
@@ -1260,6 +1262,8 @@ internal fun transitionPresetLabelRes(durationMs: Long, fadeDurationMs: Long = 0
     5L * 60_000L -> R.string.transition_5m
     15L * 60_000L -> R.string.transition_15m
     30L * 60_000L -> R.string.transition_30m
+    45L * 60_000L -> R.string.transition_45m
+    60L * 60_000L -> R.string.transition_1h
     else -> throw IllegalArgumentException("not a transition preset: $durationMs")
 }
 

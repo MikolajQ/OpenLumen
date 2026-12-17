@@ -176,6 +176,8 @@
     <string name="transition_5m">5 minutos</string>
     <string name="transition_15m">15 minutos</string>
     <string name="transition_30m">30 minutos</string>
+    <string name="transition_45m">45 minutos</string>
+    <string name="transition_1h">1 hora</string>
     <string name="transition_custom">Personalizado</string>
     <string name="transition_custom_value">%1$d min</string>
     <string name="transition_custom_name">Duración de transición personalizada</string>

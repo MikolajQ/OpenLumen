@@ -176,6 +176,8 @@
     <string name="transition_5m">5分</string>
     <string name="transition_15m">15分</string>
     <string name="transition_30m">30分</string>
+    <string name="transition_45m">45分</string>
+    <string name="transition_1h">1時間</string>
     <string name="transition_custom">カスタム</string>
     <string name="transition_custom_value">%1$d分</string>
     <string name="transition_custom_name">カスタムの切り替え時間</string>
