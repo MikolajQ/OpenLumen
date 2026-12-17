@@ -205,6 +205,58 @@ internal fun nextScheduleWake(prefs: Preferences?, mode: ScheduleMode, now: Zone
     ).minOrNull()
 
 /**
+ * A schedule flip the screen is still crossing: the matrix the phase before
+ * it showed, and when the flip happened. [durationMs] is the transition the
+ * user chose.
+ */
+data class ScheduleTransition(
+    val from: LumenMatrix,
+    val startedAt: ZonedDateTime,
+    val durationMs: Long
+)
+
+/**
+ * The flip whose transition is still running at [now], or null outside one.
+ *
+ * The transition is a stretch of the clock, not an animation started by the
+ * alarm: the screen at sunset plus ten minutes of a thirty-minute transition
+ * is a third of the way, whether or not it was on at sunset. Played from the
+ * alarm instead, it only showed to someone looking at the screen at that
+ * moment, and every other look landed on one end or the other.
+ *
+ * The phase before the flip is read a second before it, as for the Locked
+ * Boot steps, with the same light reading as now, so a dark room that keeps
+ * the preset on across the flip is not a transition. Of several flips inside
+ * the stretch the latest counts.
+ */
+fun scheduleTransitionAt(
+    prefs: Preferences,
+    mode: ScheduleMode,
+    phase: FilterPhase,
+    lightActive: Boolean,
+    now: ZonedDateTime,
+    durationMs: Long = prefs.transitionDurationMs
+): ScheduleTransition? {
+    if (durationMs <= 0L) return null
+    var from = now.minus(durationMs, ChronoUnit.MILLIS)
+    var flip: ZonedDateTime? = null
+    for (i in 0 until MAX_FLIPS_IN_TRANSITION) {
+        val next = nextScheduleFlip(prefs, mode, from)
+            ?.takeIf { it.isAfter(from) && !it.isAfter(now) }
+            ?: break
+        flip = next
+        from = next
+    }
+    val at = flip ?: return null
+    val before = at.minusSeconds(1)
+    val previous = filterPhase(prefs, mode, isActive(mode, before), lightActive, before)
+    if (previous == phase) return null
+    return ScheduleTransition(phaseMatrix(prefs, previous, before), at, durationMs)
+}
+
+private const val MAX_FLIPS_IN_TRANSITION = 4
+
+/**
  * Whether the bedtime set in [prefs] falls inside the schedule's window: the
  * one open at [now], or the one that opens next. It does not look at whether
  * bedtime is switched on, because the Schedule tab uses it to say plainly

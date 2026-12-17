@@ -877,7 +877,24 @@ class LumenService : LifecycleService() {
             matrix = matrix,
             upcoming = directBootSteps(p, mode, now)
         )
-        engineController.applyIfNeeded(shouldBeActive, matrix, fadeMs, ramp = phaseChanged || presetChanged)
+        // Inside the stretch of a schedule transition the clock decides how
+        // far along the screen is (see [scheduleTransitionAt]).
+        val transition = scheduleTransitionAt(p, mode, phase, lightActive, now)
+        if (transition != null) {
+            engineController.applyScheduleTransition(
+                shouldBeActive = shouldBeActive,
+                to = matrix,
+                transition = EngineController.TimedTransition(
+                    from = transition.from,
+                    startWallMs = transition.startedAt.toInstant().toEpochMilli(),
+                    durationMs = transition.durationMs
+                ),
+                catchUpMs = p.fadeDurationMs,
+                snapIfRunning = !presetChanged
+            )
+        } else {
+            engineController.applyIfNeeded(shouldBeActive, matrix, fadeMs, ramp = phaseChanged || presetChanged)
+        }
         // Always reschedule — the next transition time depends on the current mode and clock.
         if (reconcileExactAlarmPermission) {
             scheduleAlarms.rescheduleIfExactAlarmPermissionChanged(mode)

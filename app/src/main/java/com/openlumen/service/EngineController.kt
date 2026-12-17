@@ -74,6 +74,9 @@ internal class EngineController(
 
     /** Where the running fade is heading, for [finishTransitionNow]. */
     @Volatile private var transitionTarget: Pair<Boolean, LumenMatrix>? = null
+
+    /** The schedule transition the running job follows, when it is one. */
+    @Volatile private var timedTransition: TimedTransition? = null
     private val powerManager: PowerManager? =
         runCatching { context.getSystemService(PowerManager::class.java) }.getOrNull()
     private val applyGate = ApplyDecisionGate()
@@ -266,6 +269,121 @@ internal class EngineController(
         }
     }
 
+    /**
+     * A schedule transition that runs on the clock: from [TimedTransition.from]
+     * at [TimedTransition.startWallMs] to [to] [TimedTransition.durationMs]
+     * later, eased the same way a fade is. What the screen shows depends only
+     * on the time, so looking at it ten minutes into a thirty-minute sunset
+     * shows a third of the way, however long the screen was off before.
+     *
+     * With the screen on, the screen first catches up with the point the
+     * clock has reached ([catchUpMs], the short fade), and then follows the
+     * clock to the end. With the screen off the point is set once and nothing
+     * runs; the screen-on that follows calls this again. A call for the
+     * transition already running is dropped, and one that only moves [to]
+     * (a slider) takes the new point at once when [snapIfRunning], as a slider
+     * outside a transition does.
+     *
+     * Frames are as far apart as a fade over the whole transition would put
+     * them, about 1% of change each, so a thirty-minute sunset is a frame
+     * every twenty seconds or so in one root shell, and nothing at all while
+     * the screen is off. A pair the fade would jump between (lightness
+     * inverting, [planFade]) is not stretched either: it lands at once.
+     */
+    suspend fun applyScheduleTransition(
+        shouldBeActive: Boolean,
+        to: LumenMatrix,
+        transition: TimedTransition,
+        catchUpMs: Long,
+        snapIfRunning: Boolean
+    ) {
+        val minFrameMs = engine?.minFadeFrameMs ?: ColorEngine.DEFAULT_MIN_FADE_FRAME_MS
+        val plan = planFade(transition.from, to, transition.durationMs, minFrameMs)
+        val progress = transition.progressAt(System.currentTimeMillis())
+        if (plan.frames <= 1 || progress >= 1f) {
+            // Nothing left to stretch: the ordinary path, with the short fade.
+            applyIfNeeded(shouldBeActive, to, catchUpMs, ramp = true)
+            return
+        }
+        rampMutex.withLock {
+            val current = timedTransition?.takeIf { transitionJob?.isActive == true }
+            val sameFlip = current?.sameFlipAs(transition) == true
+            if (sameFlip && current?.from == transition.from && transitionTarget == (shouldBeActive to to)) {
+                return@withLock
+            }
+            cancelTransitionLocked()
+            val point = transition.from.lerp(to, easeInOut(progress))
+            if (!screenInteractive()) {
+                applyOnce(point)
+                // The screen does not show the target yet; the next apply,
+                // the screen-on one included, must not be dropped as a repeat.
+                applyGate.reset()
+                return@withLock
+            }
+            val previous = lastApplied ?: assumedOutput
+            val catchUp = if (sameFlip && snapIfRunning) 0L else catchUpMs
+            transitionTarget = shouldBeActive to to
+            timedTransition = transition
+            transitionJob = scope.launch {
+                var committed = false
+                var completed = false
+                try {
+                    if (previous != null && previous != point && catchUp > 0L) {
+                        if (!runFade(previous, point, catchUp) {}) {
+                            applyGate.reset()
+                            return@launch
+                        }
+                    }
+                    completed = Su.withSession {
+                        var outcome: Boolean? = null
+                        while (outcome == null) {
+                            val t = transition.progressAt(System.currentTimeMillis())
+                            val frame = if (t >= 1f) to else transition.from.lerp(to, easeInOut(t))
+                            outcome = if (frame != lastApplied && !applyOnce(frame)) {
+                                false
+                            } else {
+                                if (!committed) {
+                                    // As a fade does: from the first frame the
+                                    // target is the one the screen is heading
+                                    // to, and a system overwrite puts the
+                                    // frame on screen back.
+                                    applyGate.commit(shouldBeActive, to)
+                                    committed = true
+                                }
+                                if (t >= 1f) true else null
+                            }
+                            if (outcome == null) delay(plan.frameMs.coerceAtLeast(minFrameMs))
+                        }
+                        outcome == true
+                    }
+                } catch (_: CancellationException) {
+                    // A newer target, the screen going off or a turn-off won.
+                } catch (t: Throwable) {
+                    Log.w(logTag, "schedule transition aborted: ${t.message}")
+                }
+                if (!completed) applyGate.reset()
+            }
+        }
+    }
+
+    /**
+     * A schedule transition as the engine follows it: where it starts, when,
+     * and for how long. [startWallMs] is wall-clock time because the
+     * schedule's flips are, and a clock change re-evaluates the schedule.
+     */
+    data class TimedTransition(
+        val from: LumenMatrix,
+        val startWallMs: Long,
+        val durationMs: Long
+    ) {
+        fun progressAt(nowWallMs: Long): Float =
+            ((nowWallMs - startWallMs).toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+
+        /** The same flip, whatever matrix it starts from. */
+        fun sameFlipAs(other: TimedTransition): Boolean =
+            startWallMs == other.startWallMs && durationMs == other.durationMs
+    }
+
     /** The driver currently applying, or null before the first engine is chosen. */
     fun activeEngineKind(): EngineKind? = engine?.kind
 
@@ -327,7 +445,16 @@ internal class EngineController(
         rampMutex.withLock {
             if (transitionJob?.isActive != true) return
             val (shouldBeActive, target) = transitionTarget ?: return
+            val timed = timedTransition
             cancelTransitionLocked()
+            if (timed != null) {
+                // A schedule transition is not finished by the screen going
+                // off: the clock decides where it is. Leave the point it has
+                // reached; the screen-on picks the transition up from there.
+                applyOnce(timed.from.lerp(target, easeInOut(timed.progressAt(System.currentTimeMillis()))))
+                applyGate.reset()
+                return
+            }
             if (applyOnce(target)) applyGate.commit(shouldBeActive, target) else applyGate.reset()
         }
     }
@@ -744,6 +871,7 @@ internal class EngineController(
         }
         transitionJob = null
         transitionTarget = null
+        timedTransition = null
     }
 
     private suspend fun applyOnce(matrix: LumenMatrix, reassert: Boolean = false): Boolean {
