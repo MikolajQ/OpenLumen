@@ -835,6 +835,7 @@ class LumenService : LifecycleService() {
         // The notification's pause stands the filter down without touching
         // the schedule, which carries on underneath and is back when it ends.
         val paused = p.isPausedAt(now.toInstant().toEpochMilli())
+        if (!paused && p.pausedUntilMs != 0L) clearEndedPause(p.pausedUntilMs)
         val schedulePhase = filterPhase(p, mode, scheduleActive, lightActive, now)
         val phase = if (paused) FilterPhase.OFF else schedulePhase
         shownPhase = phase
@@ -887,6 +888,18 @@ class LumenService : LifecycleService() {
             scheduleAlarms.rescheduleNextTransition(mode)
         }
         return shouldBeActive
+    }
+
+    /**
+     * A pause that has run out is cleared from the settings, so Home stops
+     * showing it. Only the pause that ended: a new one set meanwhile stays.
+     */
+    private fun clearEndedPause(endedAtMs: Long) {
+        lifecycleScope.launch {
+            runCatching {
+                prefs.update { if (it.pausedUntilMs == endedAtMs) it.copy(pausedUntilMs = 0L) else it }
+            }.onFailure { Log.w(tag, "clearing an ended pause failed: ${it.message}") }
+        }
     }
 
     /**

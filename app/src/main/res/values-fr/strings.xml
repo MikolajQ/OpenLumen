@@ -8,6 +8,7 @@
     <string name="nav_about">A propos</string>
 
     <string name="home_filter_off">Filtre désactivé</string>
+    <string name="home_paused_title">Filtre en pause</string>
     <string name="home_filter_on">Filtre actif</string>
     <string name="home_preset_shown_day">%1$s pour la journée</string>
     <string name="home_preset_shown_bedtime">%1$s pour le coucher</string>
