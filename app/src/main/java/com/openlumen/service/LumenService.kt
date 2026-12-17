@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -119,6 +120,12 @@ class LumenService : LifecycleService() {
      */
     @Volatile private var systemGrayscaleActive = false
     private val filterPhaseTracker = FilterPhaseTracker()
+
+    /** Whether the last decision was paused, to give a pause the short fade. */
+    private val lastPaused = AtomicBoolean(false)
+
+    /** The phase on screen after the last decision, for the notification. */
+    @Volatile private var shownPhase: FilterPhase = FilterPhase.OFF
     private val lastPresetKey = AtomicReference<String?>(null)
 
     /** Whether the first emission has read the off/on state left by the last run. */
@@ -365,11 +372,9 @@ class LumenService : LifecycleService() {
             }
             ACTION_CYCLE_PRESET -> lifecycleScope.launch {
                 if (!isUserUnlocked()) return@launch
-                // PresetCycle.next is a no-op when favorites is empty. The
-                // notification action stays visible on purpose (it would
-                // require rebuilding the notification on every favorites
-                // edit), so without this breadcrumb a user troubleshooting
-                // via the diagnostics log sees nothing happen.
+                // PresetCycle.next is a no-op when favorites is empty, so
+                // without this breadcrumb a user troubleshooting an
+                // automation via the diagnostics log sees nothing happen.
                 prefs.update { current ->
                     val next = com.openlumen.prefs.PresetCycle.next(
                         current,
@@ -417,6 +422,24 @@ class LumenService : LifecycleService() {
                         )
                     }
                 }
+            }
+            ACTION_PAUSE -> lifecycleScope.launch {
+                if (!isUserUnlocked()) return@launch
+                val minutes = intent.getIntExtra(EXTRA_MINUTES, 0)
+                if (minutes in 1..MAX_PAUSE_MINUTES) {
+                    val until = System.currentTimeMillis() + minutes * 60_000L
+                    DiagnosticsLog.log(
+                        this@LumenService,
+                        DiagnosticsLog.Level.INFO,
+                        DiagnosticsLog.Category.SERVICE,
+                        "paused for $minutes min"
+                    )
+                    prefs.update { it.copy(pausedUntilMs = until) }
+                }
+            }
+            ACTION_RESUME -> lifecycleScope.launch {
+                if (!isUserUnlocked()) return@launch
+                prefs.update { it.copy(pausedUntilMs = 0L) }
             }
             ACTION_SET_INTENSITY -> lifecycleScope.launch {
                 if (!isUserUnlocked()) return@launch
@@ -466,55 +489,18 @@ class LumenService : LifecycleService() {
      * site is the right place to belt-and-suspenders the race.
      */
     private fun ensureNotificationChannelRegistered() {
-        runCatching {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                ?: return@runCatching
-            val channelId = getString(R.string.notif_channel_id)
-            if (nm.getNotificationChannel(channelId) != null) return@runCatching
-            val channel = NotificationChannel(
-                channelId,
-                getString(R.string.notif_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.notif_channel_desc)
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(channel)
-        }.onFailure { Log.w(tag, "ensureNotificationChannel: ${it.message}") }
+        FilterStatusNotification.ensureChannel(this, tag)
     }
 
     private fun startInForeground() {
         ensureNotificationChannelRegistered()
-        val tapIntent = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val notification: Notification = FilterStatusNotification.build(
+            this,
+            FilterStatusNotification.Content(
+                title = getString(R.string.notif_title_standby),
+                text = getString(R.string.notif_status_standby)
+            )
         )
-        val offIntent = PendingIntent.getService(
-            this, 1,
-            ordinaryTurnOffIntent(this),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val cycleIntent = PendingIntent.getService(
-            this, 2,
-            Intent(this, LumenService::class.java).setAction(ACTION_CYCLE_PRESET),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification: Notification = NotificationCompat.Builder(this, getString(R.string.notif_channel_id))
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.notif_title_standby))
-            .setContentText(getString(R.string.notif_status_standby))
-            .setContentIntent(tapIntent)
-            .setOngoing(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            // Cycle action is always present; the handler is a no-op when
-            // favorites is empty. This avoids two notification layouts and
-            // the rebuilds that would entail on every favorites edit.
-            .addAction(0, getString(R.string.notif_action_cycle), cycleIntent)
-            .addAction(0, getString(R.string.notif_action_off), offIntent)
-            .build()
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -613,6 +599,8 @@ class LumenService : LifecycleService() {
         if (!force && lastNotificationActive.get() == active) return
         lastNotificationActive.set(active)
 
+        val nowMs = System.currentTimeMillis()
+        val pausedUntil = p.pausedUntilMs.takeIf { p.isPausedAt(nowMs) }
         val status = getString(
             if (active) R.string.notif_status_filtering else R.string.notif_status_standby
         )
@@ -622,7 +610,6 @@ class LumenService : LifecycleService() {
                 getString(R.string.notif_solar_location_required)
             p.schedule.mode == com.openlumen.prefs.ScheduleModeDto.UntilNextAlarm ->
                 scheduleAlarms.nextAlarmClockAt()?.let { alarmAt ->
-                    val nowMs = System.currentTimeMillis()
                     val remainMs = alarmAt.toInstant().toEpochMilli() - nowMs
                     if (remainMs > 0) {
                         val h = (remainMs / 3_600_000L).toInt()
@@ -635,47 +622,37 @@ class LumenService : LifecycleService() {
         // The separator lives in a resource: a language that does not use a
         // middle dot, or wants the parts the other way round, cannot change a
         // literal baked into the code.
-        val contentText = if (detail == null) {
-            status
-        } else {
-            getString(R.string.notif_status_detail, status, detail)
+        val contentText = when {
+            pausedUntil != null -> getString(
+                R.string.notif_status_paused,
+                android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(pausedUntil))
+            )
+            detail == null -> status
+            else -> getString(R.string.notif_status_detail, status, detail)
         }
+        // The bar moves the preset's intensity, so it shows while the preset
+        // is what the screen carries: not under the day filter, whose
+        // strength is its temperature, and not in standby.
+        val presetShown = active && pausedUntil == null &&
+            (shownPhase == FilterPhase.NIGHT || shownPhase == FilterPhase.BEDTIME)
+        val content = FilterStatusNotification.Content(
+            title = getString(
+                when {
+                    pausedUntil != null -> R.string.notif_title_paused
+                    active -> R.string.notif_title_filtering
+                    else -> R.string.notif_title_standby
+                }
+            ),
+            text = contentText,
+            pausedUntilMs = pausedUntil,
+            canPause = active,
+            intensity = p.presetIntensity.takeIf { presetShown }
+        )
 
         runCatching {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            val tapIntent = PendingIntent.getActivity(
-                this, 0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val offIntent = PendingIntent.getService(
-                this, 1,
-                ordinaryTurnOffIntent(this),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val cycleIntent = PendingIntent.getService(
-                this, 2,
-                Intent(this, LumenService::class.java).setAction(ACTION_CYCLE_PRESET),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notification = NotificationCompat.Builder(this, getString(R.string.notif_channel_id))
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(
-                    getString(
-                        if (active) R.string.notif_title_filtering else R.string.notif_title_standby
-                    )
-                )
-                .setContentText(contentText)
-                .setContentIntent(tapIntent)
-                .setOngoing(true)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(0, getString(R.string.notif_action_cycle), cycleIntent)
-                .addAction(0, getString(R.string.notif_action_off), offIntent)
-                .build()
-            nm.notify(NOTIFICATION_ID, notification)
+            nm.notify(NOTIFICATION_ID, FilterStatusNotification.build(this, content))
         }.onFailure { Log.w(tag, "notification update failed: ${it.message}") }
     }
 
@@ -855,9 +832,15 @@ class LumenService : LifecycleService() {
             thresholdLux = p.lightSensorLuxThreshold,
             lux = luxNow
         )
-        val phase = filterPhase(p, mode, scheduleActive, lightActive, now)
+        // The notification's pause stands the filter down without touching
+        // the schedule, which carries on underneath and is back when it ends.
+        val paused = p.isPausedAt(now.toInstant().toEpochMilli())
+        val schedulePhase = filterPhase(p, mode, scheduleActive, lightActive, now)
+        val phase = if (paused) FilterPhase.OFF else schedulePhase
+        shownPhase = phase
         val shouldBeActive = phase != FilterPhase.OFF
         val matrix = phaseMatrix(p, phase, now)
+        val pauseChanged = lastPaused.getAndSet(paused) != paused
         // Day to evening, evening to bedtime and back are schedule transitions
         // like off to on, so they fade; the gate alone would treat them as a
         // slider move and jump. So does a new preset. A schedule change takes
@@ -866,7 +849,9 @@ class LumenService : LifecycleService() {
         // unlock), takes the short fade.
         val previousPhase = filterPhaseTracker.swap(phase)
         val phaseChanged = previousPhase != phase
-        val fadeMs = if (previousPhase != null && phaseChanged && !catchingUp) {
+        // A pause and its end are the user's own switch, so they take the
+        // short fade like the switch does.
+        val fadeMs = if (previousPhase != null && phaseChanged && !catchingUp && !pauseChanged) {
             maxOf(p.transitionDurationMs, p.fadeDurationMs)
         } else {
             p.fadeDurationMs
@@ -879,7 +864,7 @@ class LumenService : LifecycleService() {
         )
         // Inside the stretch of a schedule transition the clock decides how
         // far along the screen is (see [scheduleTransitionAt]).
-        val transition = scheduleTransitionAt(p, mode, phase, lightActive, now)
+        val transition = if (paused) null else scheduleTransitionAt(p, mode, phase, lightActive, now)
         if (transition != null) {
             engineController.applyScheduleTransition(
                 shouldBeActive = shouldBeActive,
@@ -1186,6 +1171,10 @@ class LumenService : LifecycleService() {
         const val ACTION_SET_PRESET = "com.openlumen.action.SET_PRESET"
         const val ACTION_RESTORE_PREVIOUS = "com.openlumen.action.RESTORE_PREVIOUS"
         const val ACTION_SET_INTENSITY = "com.openlumen.action.SET_INTENSITY"
+        /** Stand the filter down for [EXTRA_MINUTES], the notification's pause. */
+        const val ACTION_PAUSE = "com.openlumen.action.PAUSE"
+        /** End a pause now. */
+        const val ACTION_RESUME = "com.openlumen.action.RESUME"
         const val ACTION_SET_DIM = "com.openlumen.action.SET_DIM"
         const val ACTION_SET_BLACK_POINT = "com.openlumen.action.SET_BLACK_POINT"
         const val ACTION_SET_WHITE_POINT = "com.openlumen.action.SET_WHITE_POINT"
@@ -1200,6 +1189,8 @@ class LumenService : LifecycleService() {
 
         const val EXTRA_PRESET_KEY = "com.openlumen.extra.PRESET_KEY"
         const val EXTRA_VALUE = "com.openlumen.extra.VALUE"
+        const val EXTRA_MINUTES = "com.openlumen.extra.MINUTES"
+        private const val MAX_PAUSE_MINUTES = 24 * 60
 
         /**
          * Marks a turn-off that came from the app's own notification rather

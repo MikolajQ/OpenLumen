@@ -368,7 +368,7 @@
          identifier by Android's NotificationManager; translating it
          orphans the user's per-channel preferences (sound, vibration,
          importance overrides) on locale change. -->
-    <string name="notif_channel_id" translatable="false">openlumen.filter</string>
+    <string name="notif_channel_id" translatable="false">openlumen.filter.status</string>
     <string name="notif_channel_name">Filter status</string>
     <string name="notif_channel_desc">Indicates that OpenLumen is currently tinting the display.</string>
     <string name="notif_conflict_channel_id" translatable="false">openlumen.conflicts</string>
@@ -395,8 +395,14 @@
     <string name="notif_title_standby">OpenLumen standby</string>
     <string name="notif_status_filtering">Filtering active</string>
     <string name="notif_status_standby">Standby, filter not applied</string>
+    <string name="notif_title_paused">OpenLumen paused</string>
+    <string name="notif_status_paused">Back at %1$s</string>
+    <string name="notif_intensity_label">Intensity</string>
+    <string name="notif_intensity_step">Set intensity to %1$d%%</string>
     <string name="notif_action_off">Turn off</string>
-    <string name="notif_action_cycle">Next preset</string>
+    <string name="notif_action_pause_15">Pause 15 min</string>
+    <string name="notif_action_pause_30">Pause 30 min</string>
+    <string name="notif_action_resume">Resume</string>
     <string name="notif_alarm_countdown">%1$d h %2$d min until alarm</string>
     <string name="notif_solar_location_required">Solar schedule needs a valid location</string>
     <string name="notif_permission_title">Notifications are off</string>

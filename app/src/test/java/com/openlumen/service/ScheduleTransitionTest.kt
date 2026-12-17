@@ -110,6 +110,18 @@ class ScheduleTransitionTest {
         assertThat(transitionAt(at(20, 10), lightActive = true)).isNull()
     }
 
+    @Test fun `the schedule alarm wakes at the end of a pause`() {
+        val now = at(12, 0)
+        val until = now.plusMinutes(15)
+        val paused = prefs.copy(pausedUntilMs = until.toInstant().toEpochMilli())
+
+        assertThat(paused.isPausedAt(now.toInstant().toEpochMilli())).isTrue()
+        assertThat(nextScheduleWake(paused, mode, now)?.toInstant()).isEqualTo(until.toInstant())
+        // Over: the next flip is the window's opening again.
+        assertThat(nextScheduleWake(paused, mode, until.plusMinutes(1))).isEqualTo(at(20, 0))
+        assertThat(nextScheduleWake(prefs, mode, now)).isEqualTo(at(20, 0))
+    }
+
     @Test fun `the screen shows the point the clock has reached`() {
         val engine = ClockRecordingEngine()
         val controller = controllerFor(engine)

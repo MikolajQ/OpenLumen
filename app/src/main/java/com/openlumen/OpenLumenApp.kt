@@ -1,8 +1,6 @@
 package com.openlumen
 
 import android.app.Application
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import android.os.StrictMode
 import android.os.UserManager
@@ -10,6 +8,7 @@ import android.util.Log
 import androidx.work.Configuration
 import com.openlumen.diagnostics.DiagnosticsLog
 import com.openlumen.prefs.PreferencesStore
+import com.openlumen.service.FilterStatusNotification
 import com.openlumen.shizuku.AppSaturation
 import com.openlumen.shizuku.AppSaturationRestorer
 import com.openlumen.shizuku.ShizukuGrant
@@ -120,25 +119,11 @@ class OpenLumenApp : Application(), Configuration.Provider {
     }
 
     private fun registerNotificationChannel() {
-        runCatching {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                ?: return@runCatching
-            val channel = NotificationChannel(
-                getString(R.string.notif_channel_id),
-                getString(R.string.notif_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.notif_channel_desc)
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(channel)
-        }.onFailure {
-            // OEM forks occasionally throw on createNotificationChannel during
-            // an early boot or low-storage state; the service's startInForeground
-            // call site recreates the notification builder against the same
-            // channel ID, so a missing channel here is recoverable.
-            Log.w(tag, "createNotificationChannel failed: ${it.message}")
-        }
+        // OEM forks occasionally throw on createNotificationChannel during an
+        // early boot or low-storage state; the service registers the same
+        // channel again before its foreground start, so a miss here is
+        // recoverable.
+        FilterStatusNotification.ensureChannel(this, tag)
     }
 
     private fun isUserUnlocked(): Boolean =
