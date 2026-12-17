@@ -168,7 +168,7 @@
     <string name="schedule_sunset_offset_name">Décalage du coucher du soleil</string>
     <string name="schedule_sunrise_offset_name">Décalage du lever du soleil</string>
     <string name="transition_duration_title">Transition de la programmation</string>
-    <string name="transition_duration_subtitle">Lenteur du changement au coucher et au lever du soleil et aux limites de la plage horaire. Jamais plus rapide que le fondu ci-dessus.</string>
+    <string name="transition_duration_subtitle">Lenteur du changement. Le soir, il commence au coucher du soleil ou au début de la plage horaire ; le matin et au coucher, il se termine à l’heure : le filtre a disparu au lever du soleil et le préréglage du coucher est complet à l’heure du coucher. Jamais plus rapide que le fondu ci-dessus.</string>
     <string name="transition_instant">Instantané</string>
     <string name="transition_30s">30 secondes</string>
     <string name="transition_1m">1 minute</string>

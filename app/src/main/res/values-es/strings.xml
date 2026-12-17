@@ -168,7 +168,7 @@
     <string name="schedule_sunset_offset_name">Desfase del atardecer</string>
     <string name="schedule_sunrise_offset_name">Desfase del amanecer</string>
     <string name="transition_duration_title">Transición del horario</string>
-    <string name="transition_duration_subtitle">Qué tan despacio cambia el filtro al atardecer, al amanecer y en los límites del horario. Nunca es más rápida que el fundido de arriba.</string>
+    <string name="transition_duration_subtitle">Qué tan despacio cambia el filtro. Por la tarde empieza al atardecer o al inicio del horario; por la mañana y a la hora de dormir termina a tiempo, así que el filtro desaparece al amanecer y el ajuste para dormir está completo a esa hora. Nunca es más rápida que el fundido de arriba.</string>
     <string name="transition_instant">Instantáneo</string>
     <string name="transition_30s">30 segundos</string>
     <string name="transition_1m">1 minuto</string>

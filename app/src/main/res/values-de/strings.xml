@@ -168,7 +168,7 @@
     <string name="schedule_sunset_offset_name">Versatz bei Sonnenuntergang</string>
     <string name="schedule_sunrise_offset_name">Versatz bei Sonnenaufgang</string>
     <string name="transition_duration_title">Übergang im Zeitplan</string>
-    <string name="transition_duration_subtitle">Wie langsam sich der Filter bei Sonnenuntergang, Sonnenaufgang und an den Grenzen des Zeitfensters ändert. Nie schneller als das Überblenden oben.</string>
+    <string name="transition_duration_subtitle">Wie langsam sich der Filter ändert. Abends beginnt der Wechsel bei Sonnenuntergang oder zu Beginn des Zeitfensters; morgens und zur Schlafenszeit endet er pünktlich, sodass der Filter bei Sonnenaufgang weg und die Voreinstellung zur Schlafenszeit dann ganz da ist. Nie schneller als das Überblenden oben.</string>
     <string name="transition_instant">Sofort</string>
     <string name="transition_30s">30 Sekunden</string>
     <string name="transition_1m">1 Minute</string>

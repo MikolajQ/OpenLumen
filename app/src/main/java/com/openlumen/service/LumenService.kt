@@ -851,8 +851,11 @@ class LumenService : LifecycleService() {
         val previousPhase = filterPhaseTracker.swap(phase)
         val phaseChanged = previousPhase != phase
         // A pause and its end are the user's own switch, so they take the
-        // short fade like the switch does.
-        val fadeMs = if (previousPhase != null && phaseChanged && !catchingUp && !pauseChanged) {
+        // short fade like the switch does. So does a flip whose transition
+        // ran before it (morning, bedtime): the screen is already there.
+        val fadeMs = if (previousPhase != null && phaseChanged && !catchingUp && !pauseChanged &&
+            !crossedLeadFlip(p, mode, now)
+        ) {
             maxOf(p.transitionDurationMs, p.fadeDurationMs)
         } else {
             p.fadeDurationMs
@@ -869,7 +872,7 @@ class LumenService : LifecycleService() {
         if (transition != null) {
             engineController.applyScheduleTransition(
                 shouldBeActive = shouldBeActive,
-                to = matrix,
+                to = transition.to ?: matrix,
                 transition = EngineController.TimedTransition(
                     from = transition.from,
                     startWallMs = transition.startedAt.toInstant().toEpochMilli(),

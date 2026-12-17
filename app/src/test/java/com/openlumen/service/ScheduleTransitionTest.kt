@@ -88,12 +88,109 @@ class ScheduleTransitionTest {
         assertThat(t.durationMs).isEqualTo(30 * 60_000L)
     }
 
-    @Test fun `the morning flip runs back to the day filter`() {
-        val t = transitionAt(at(7, 20, day = 15))
+    @Test fun `the morning transition ends at the end of the window`() {
+        val t = transitionAt(at(6, 40, day = 15))
 
         assertThat(t).isNotNull()
-        assertThat(t!!.startedAt).isEqualTo(at(7, 0, day = 15))
+        assertThat(t!!.startedAt).isEqualTo(at(6, 30, day = 15))
+        assertThat(t.durationMs).isEqualTo(30 * 60_000L)
         assertThat(t.from).isEqualTo(nightMatrix)
+        assertThat(t.to).isEqualTo(dayMatrix)
+        // On the flip the day filter is on screen already: nothing runs after.
+        assertThat(transitionAt(at(7, 10, day = 15))).isNull()
+        assertThat(transitionAt(at(6, 29, day = 15))).isNull()
+    }
+
+    @Test fun `the evening transition starts on the flip and names no other target`() {
+        assertThat(transitionAt(at(20, 10))!!.to).isNull()
+        assertThat(transitionAt(at(19, 45))).isNull()
+    }
+
+    @Test fun `the phase change after a transition that ended on it takes the short fade`() {
+        assertThat(crossedLeadFlip(prefs, mode, at(7, 10, day = 15))).isTrue()
+        assertThat(crossedLeadFlip(prefs, mode, at(20, 10))).isFalse()
+        assertThat(crossedLeadFlip(prefs, mode, at(12, 0))).isFalse()
+    }
+
+    @Test fun `the schedule alarm wakes where the morning transition starts`() {
+        assertThat(nextScheduleWake(prefs, mode, at(3, 0, day = 15))).isEqualTo(at(6, 30, day = 15))
+        assertThat(nextScheduleWake(prefs, mode, at(6, 40, day = 15))).isEqualTo(at(7, 0, day = 15))
+        assertThat(nextScheduleWake(prefs.copy(transitionDurationMs = 0L), mode, at(3, 0, day = 15)))
+            .isEqualTo(at(7, 0, day = 15))
+    }
+
+    private fun withBedtime(hour: Int, minute: Int = 0) = prefs.copy(
+        schedule = prefs.schedule.copy(
+            bedtimeFilter = true,
+            bedtimeHour = hour,
+            bedtimeMinute = minute,
+            bedtimePresetKey = "red"
+        )
+    )
+
+    @Test fun `the bedtime preset is fully on at bedtime`() {
+        val p = withBedtime(23)
+        val bedtimeMatrix = phaseMatrix(p, FilterPhase.BEDTIME, at(23, 1))
+        val t = transitionAt(at(22, 40), p = p)
+
+        assertThat(t).isNotNull()
+        assertThat(t!!.startedAt).isEqualTo(at(22, 30))
+        assertThat(t.from).isEqualTo(phaseMatrix(p, FilterPhase.NIGHT, at(22, 30)))
+        assertThat(t.to).isEqualTo(bedtimeMatrix)
+        assertThat(transitionAt(at(23, 10), p = p)).isNull()
+        assertThat(nextScheduleWake(p, mode, at(21, 0))).isEqualTo(at(22, 30))
+    }
+
+    @Test fun `a bedtime close to the evening flip makes one transition from it`() {
+        val p = withBedtime(20, 45)
+        val t = transitionAt(at(20, 10), p = p)
+
+        assertThat(t).isNotNull()
+        assertThat(t!!.startedAt).isEqualTo(at(20, 0))
+        assertThat(t.durationMs).isEqualTo(45 * 60_000L)
+        assertThat(t.from).isEqualTo(dayMatrix)
+        assertThat(t.to).isEqualTo(phaseMatrix(p, FilterPhase.BEDTIME, at(20, 46)))
+        // No wake before the evening flip for it.
+        assertThat(nextScheduleWake(p, mode, at(19, 0))).isEqualTo(at(20, 0))
+    }
+
+    @Test fun `a bedtime just before the morning hands over to the morning transition`() {
+        val p = withBedtime(6, 45)
+        val bedtimeMatrix = phaseMatrix(p, FilterPhase.BEDTIME, at(6, 46, day = 15))
+        val bedtime = transitionAt(at(6, 30, day = 15), p = p)!!
+        assertThat(bedtime.startedAt).isEqualTo(at(6, 15, day = 15))
+        assertThat(bedtime.to).isEqualTo(bedtimeMatrix)
+
+        val morning = transitionAt(at(6, 50, day = 15), p = p)!!
+        assertThat(morning.startedAt).isEqualTo(at(6, 45, day = 15))
+        assertThat(morning.durationMs).isEqualTo(15 * 60_000L)
+        assertThat(morning.from).isEqualTo(bedtimeMatrix)
+        assertThat(morning.to).isEqualTo(dayMatrix)
+    }
+
+    @Test fun `a solar morning ends at sunrise`() {
+        val solar = prefs.copy(
+            schedule = prefs.schedule.copy(
+                mode = ScheduleModeDto.Solar,
+                latitude = 52.23,
+                longitude = 21.01,
+                locationZoneId = "Europe/Warsaw"
+            )
+        )
+        val solarMode = mapScheduleMode(solar.schedule, nextAlarmAt = null)
+        val sunrise = com.openlumen.schedule.nextTransition(solarMode, at(3, 0, day = 15))!!
+        val now = sunrise.minusMinutes(10)
+        val t = scheduleTransitionAt(
+            solar, solarMode,
+            phase = filterPhase(solar, solarMode, isActive(solarMode, now), false, now),
+            lightActive = false,
+            now = now
+        )
+
+        assertThat(t).isNotNull()
+        assertThat(t!!.startedAt).isEqualTo(sunrise.minusMinutes(30))
+        assertThat(t.to).isEqualTo(dayMatrix)
+        assertThat(nextScheduleWake(solar, solarMode, at(3, 0, day = 15))).isEqualTo(sunrise.minusMinutes(30))
     }
 
     @Test fun `outside the stretch there is no transition`() {

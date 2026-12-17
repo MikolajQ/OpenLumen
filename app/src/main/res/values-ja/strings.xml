@@ -168,7 +168,7 @@
     <string name="schedule_sunset_offset_name">日没オフセット</string>
     <string name="schedule_sunrise_offset_name">日の出オフセット</string>
     <string name="transition_duration_title">スケジュールの切替</string>
-    <string name="transition_duration_subtitle">日没・日の出や時間帯の境目でフィルターが変化する速さです。上のフェードより速くなることはありません。</string>
+    <string name="transition_duration_subtitle">フィルターが変化する速さです。夕方は日没または時間帯の開始から始まり、朝と就寝時は時刻ちょうどに終わります。日の出にはフィルターが消え、就寝時刻には就寝時のプリセットが完全にかかります。上のフェードより速くなることはありません。</string>
     <string name="transition_instant">即時</string>
     <string name="transition_30s">30秒</string>
     <string name="transition_1m">1分</string>

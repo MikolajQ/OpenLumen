@@ -192,7 +192,7 @@
     <string name="schedule_sunset_offset_name">Sunset offset</string>
     <string name="schedule_sunrise_offset_name">Sunrise offset</string>
     <string name="transition_duration_title">Schedule transition</string>
-    <string name="transition_duration_subtitle">How slowly the filter changes at sunset, sunrise and the edges of the time window. It never goes faster than the fade above.</string>
+    <string name="transition_duration_subtitle">How slowly the filter changes. In the evening it starts at sunset or the start of the window; in the morning and at bedtime it ends on time, so the filter is gone by sunrise and the bedtime preset is fully on at bedtime. It never goes faster than the fade above.</string>
     <string name="transition_instant">Instant</string>
     <string name="transition_30s">30 seconds</string>
     <string name="transition_1m">1 minute</string>

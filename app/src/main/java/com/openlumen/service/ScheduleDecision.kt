@@ -202,8 +202,31 @@ internal fun nextScheduleWake(prefs: Preferences?, mode: ScheduleMode, now: Zone
         nextTransition(mode, now),
         prefs?.let { nextProgressiveStep(it, mode, now) },
         prefs?.let { nextBedtimeStart(it, mode, now) },
-        prefs?.let { pauseEnd(it, now) }
+        prefs?.let { pauseEnd(it, now) },
+        prefs?.let { nextLeadStart(it, mode, now) }
     ).minOrNull()
+
+/**
+ * When the next transition that ends on its flip starts (see
+ * [scheduleTransitionAt]): the morning one a transition before sunrise or
+ * the window's end, the bedtime one a transition before bedtime. Nothing else
+ * wakes the service there, and with the screen on the transition would wait
+ * for the next screen-on.
+ */
+private fun nextLeadStart(prefs: Preferences, mode: ScheduleMode, now: ZonedDateTime): ZonedDateTime? {
+    val durationMs = prefs.transitionDurationMs
+    if (durationMs <= 0L) return null
+    var from = now
+    repeat(MAX_FLIPS_IN_TRANSITION) {
+        val flip = nextScheduleFlip(prefs, mode, from)?.takeIf { it.isAfter(from) } ?: return null
+        if (!opensWindow(mode, flip)) {
+            val start = leadStretch(prefs, mode, flip, durationMs).start
+            if (start.isAfter(now)) return start
+        }
+        from = flip
+    }
+    return null
+}
 
 /**
  * When the notification's pause ends, if it ends after [now]. The same alarm
@@ -216,18 +239,20 @@ private fun pauseEnd(prefs: Preferences, now: ZonedDateTime): ZonedDateTime? =
         ?.let { ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), now.zone) }
 
 /**
- * A schedule flip the screen is still crossing: the matrix the phase before
- * it showed, and when the flip happened. [durationMs] is the transition the
- * user chose.
+ * A schedule transition the screen is crossing: from the matrix the phase
+ * before it showed, starting at [startedAt], for [durationMs]. [to] is where
+ * it ends when that is not the phase on now: a transition that ends on its
+ * flip runs while the phase before the flip is still on.
  */
 data class ScheduleTransition(
     val from: LumenMatrix,
     val startedAt: ZonedDateTime,
-    val durationMs: Long
+    val durationMs: Long,
+    val to: LumenMatrix? = null
 )
 
 /**
- * The flip whose transition is still running at [now], or null outside one.
+ * The transition running at [now], or null outside one.
  *
  * The transition is a stretch of the clock, not an animation started by the
  * alarm: the screen at sunset plus ten minutes of a thirty-minute transition
@@ -235,10 +260,20 @@ data class ScheduleTransition(
  * alarm instead, it only showed to someone looking at the screen at that
  * moment, and every other look landed on one end or the other.
  *
- * The phase before the flip is read a second before it, as for the Locked
- * Boot steps, with the same light reading as now, so a dark room that keeps
- * the preset on across the flip is not a transition. Of several flips inside
- * the stretch the latest counts.
+ * Where the stretch lies depends on the flip. The evening one, where the
+ * window opens, starts on the flip: the filter comes in after sunset. The
+ * morning one, where the window closes, and the bedtime one end on the flip:
+ * the filter is gone by sunrise, and the bedtime preset is fully on by
+ * bedtime. Both keep the change inside the night, and the times the user set
+ * stay the moments they name; an offset moves either one.
+ *
+ * Two transitions never overlap (see [leadStretch]): a bedtime an hour
+ * after sunset with an hour's transition makes one transition from sunset,
+ * from the day filter straight to the bedtime preset.
+ *
+ * The phases on each side of a flip are read a second away from it, as for
+ * the Locked Boot steps, with the same light reading as now, so a dark room
+ * that keeps the preset on across the flip is not a transition.
  */
 fun scheduleTransitionAt(
     prefs: Preferences,
@@ -249,20 +284,111 @@ fun scheduleTransitionAt(
     durationMs: Long = prefs.transitionDurationMs
 ): ScheduleTransition? {
     if (durationMs <= 0L) return null
-    var from = now.minus(durationMs, ChronoUnit.MILLIS)
-    var flip: ZonedDateTime? = null
-    for (i in 0 until MAX_FLIPS_IN_TRANSITION) {
-        val next = nextScheduleFlip(prefs, mode, from)
-            ?.takeIf { it.isAfter(from) && !it.isAfter(now) }
-            ?: break
-        flip = next
-        from = next
-    }
-    val at = flip ?: return null
+    leadTransitionAt(prefs, mode, phase, lightActive, now, durationMs)?.let { return it }
+    val at = flipsIn(prefs, mode, now.minus(durationMs, ChronoUnit.MILLIS), now).lastOrNull() ?: return null
+    // The latest flip ended its transition on arrival.
+    if (!opensWindow(mode, at)) return null
     val before = at.minusSeconds(1)
-    val previous = filterPhase(prefs, mode, isActive(mode, before), lightActive, before)
+    val previous = phaseAt(prefs, mode, lightActive, before)
     if (previous == phase) return null
     return ScheduleTransition(phaseMatrix(prefs, previous, before), at, durationMs)
+}
+
+/**
+ * Whether the last flip within a transition before [now] had its transition
+ * before it, so the screen is already where the phase is going. The phase
+ * change that follows then takes the short fade, not a second transition.
+ */
+fun crossedLeadFlip(
+    prefs: Preferences,
+    mode: ScheduleMode,
+    now: ZonedDateTime,
+    durationMs: Long = prefs.transitionDurationMs
+): Boolean {
+    if (durationMs <= 0L) return false
+    val at = flipsIn(prefs, mode, now.minus(durationMs, ChronoUnit.MILLIS), now).lastOrNull() ?: return false
+    return !opensWindow(mode, at)
+}
+
+/** The transition that ends on the next flip, when [now] is inside it. */
+private fun leadTransitionAt(
+    prefs: Preferences,
+    mode: ScheduleMode,
+    phase: FilterPhase,
+    lightActive: Boolean,
+    now: ZonedDateTime,
+    durationMs: Long
+): ScheduleTransition? {
+    val flip = nextScheduleFlip(prefs, mode, now)
+        ?.takeIf { it.isAfter(now) && !it.isAfter(now.plus(2 * durationMs, ChronoUnit.MILLIS)) }
+        ?: return null
+    if (opensWindow(mode, flip)) return null
+    val stretch = leadStretch(prefs, mode, flip, durationMs)
+    if (stretch.start.isAfter(now)) return null
+    val fromPhase = stretch.fromAt?.let { phaseAt(prefs, mode, lightActive, it) } ?: phase
+    val after = flip.plusSeconds(1)
+    val toPhase = phaseAt(prefs, mode, lightActive, after)
+    if (fromPhase == toPhase) return null
+    return ScheduleTransition(
+        from = phaseMatrix(prefs, fromPhase, stretch.fromAt ?: stretch.start),
+        startedAt = stretch.start,
+        durationMs = ChronoUnit.MILLIS.between(stretch.start, flip),
+        to = phaseMatrix(prefs, toPhase, after)
+    )
+}
+
+/**
+ * Where the transition ending on [flip] starts, and the moment whose phase it
+ * starts from; null for the phase on from the start to the flip.
+ *
+ * Two transitions never overlap. An earlier flip inside the stretch starts it
+ * there, from the phase after that flip, and an evening flip whose own
+ * transition would still be running at the stretch's start hands it over: one
+ * transition then runs from the evening flip, from the phase before it.
+ */
+private fun leadStretch(
+    prefs: Preferences,
+    mode: ScheduleMode,
+    flip: ZonedDateTime,
+    durationMs: Long
+): LeadStretch {
+    val stretchStart = flip.minus(durationMs, ChronoUnit.MILLIS)
+    val previous = flipsIn(prefs, mode, flip.minus(2 * durationMs, ChronoUnit.MILLIS), flip.minusNanos(1))
+        .lastOrNull()
+    return when {
+        previous == null -> LeadStretch(stretchStart, null)
+        opensWindow(mode, previous) -> LeadStretch(previous, previous.minusSeconds(1))
+        previous.isAfter(stretchStart) -> LeadStretch(previous, previous.plusSeconds(1))
+        else -> LeadStretch(stretchStart, null)
+    }
+}
+
+private class LeadStretch(val start: ZonedDateTime, val fromAt: ZonedDateTime?)
+
+/** Whether the flip at [at] opens the schedule's window: the evening one. */
+private fun opensWindow(mode: ScheduleMode, at: ZonedDateTime): Boolean =
+    !isActive(mode, at.minusSeconds(1)) && isActive(mode, at.plusSeconds(1))
+
+private fun phaseAt(prefs: Preferences, mode: ScheduleMode, lightActive: Boolean, at: ZonedDateTime) =
+    filterPhase(prefs, mode, isActive(mode, at), lightActive, at)
+
+/** The schedule's flips after [from] up to and including [until], in order. */
+private fun flipsIn(
+    prefs: Preferences,
+    mode: ScheduleMode,
+    from: ZonedDateTime,
+    until: ZonedDateTime
+): List<ZonedDateTime> {
+    val flips = ArrayList<ZonedDateTime>(2)
+    var at = from
+    repeat(MAX_FLIPS_IN_TRANSITION) {
+        val next = nextScheduleFlip(prefs, mode, at)
+            ?.takeIf { it.isAfter(at) && !it.isAfter(until) }
+            ?: return flips
+        flips += next
+        at = next
+    }
+    return flips
 }
 
 private const val MAX_FLIPS_IN_TRANSITION = 4

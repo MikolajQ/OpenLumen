@@ -168,7 +168,7 @@
     <string name="schedule_sunset_offset_name">Deslocamento do pôr do sol</string>
     <string name="schedule_sunrise_offset_name">Deslocamento do nascer do sol</string>
     <string name="transition_duration_title">Transição do agendamento</string>
-    <string name="transition_duration_subtitle">Com que lentidão o filtro muda no pôr do sol, no nascer do sol e nos limites do horário. Nunca é mais rápida que o esmaecimento acima.</string>
+    <string name="transition_duration_subtitle">Com que lentidão o filtro muda. À tarde começa no pôr do sol ou no início do horário; de manhã e na hora de dormir termina na hora certa, então o filtro some no nascer do sol e a predefinição para dormir está completa nesse horário. Nunca é mais rápida que o esmaecimento acima.</string>
     <string name="transition_instant">Instantâneo</string>
     <string name="transition_30s">30 segundos</string>
     <string name="transition_1m">1 minuto</string>
