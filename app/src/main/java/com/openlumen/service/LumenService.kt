@@ -720,8 +720,32 @@ class LumenService : LifecycleService() {
             .let { it != null && it != p.activePresetKey }
         engineController.ensureEngineFor(p)
         val active = applyIfShouldBeActive(p, presetChanged = presetChanged)
+        keepNotificationInShade()
         updateNotification(p, active, force = true)
         maybeBroadcastFilterStateChanged(p)
+    }
+
+    /** Set once the dismissal exemption has been looked at in this process. */
+    private val dismissExemptionChecked = AtomicBoolean(false)
+
+    /**
+     * Once per process, with a root driver on: see
+     * [NotificationDismissExemption]. Runs before the forced repost that
+     * follows it, which is the post that picks up the flag.
+     */
+    private suspend fun keepNotificationInShade() {
+        val kind = engineController.activeEngineKind()
+        if (kind?.requiresRoot != true || !dismissExemptionChecked.compareAndSet(false, true)) return
+        val outcome = NotificationDismissExemption.grantIfNeeded(this, kind)
+        if (outcome == NotificationDismissExemption.Outcome.NOT_NEEDED) return
+        DiagnosticsLog.log(
+            this,
+            if (outcome == NotificationDismissExemption.Outcome.GRANTED) DiagnosticsLog.Level.INFO
+            else DiagnosticsLog.Level.WARN,
+            DiagnosticsLog.Category.SERVICE,
+            if (outcome == NotificationDismissExemption.Outcome.GRANTED) "status notification kept from swipe dismissal"
+            else "could not keep the status notification from swipe dismissal"
+        )
     }
 
     private data class FilterBroadcastState(
