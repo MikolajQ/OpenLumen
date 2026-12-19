@@ -140,6 +140,9 @@ class LumenService : LifecycleService() {
      * switch said on.
      */
     private val pendingEnableWrites = AtomicInteger(0)
+
+    /** The settings the last apply ran with; see [settingsMovedPhase]. */
+    private val lastAppliedPrefs = AtomicReference<Preferences?>(null)
     private val ambientLightGate = AmbientLightGate()
     private val directBootMirror: DirectBootMirror by lazy {
         DirectBootMirror(directBootState, tag)
@@ -887,8 +890,10 @@ class LumenService : LifecycleService() {
         val phaseChanged = previousPhase != phase
         // A pause and its end are the user's own switch, so they take the
         // short fade like the switch does. So does a flip whose transition
-        // ran before it (morning, bedtime): the screen is already there.
-        val fadeMs = if (previousPhase != null && phaseChanged && !catchingUp && !pauseChanged &&
+        // ran before it (morning, bedtime): the screen is already there. And
+        // so does a switch or a new schedule time that moves the phase now.
+        val edited = settingsMovedPhase(lastAppliedPrefs.getAndSet(p), p, lightActive, now, ::mapMode)
+        val fadeMs = if (previousPhase != null && phaseChanged && !catchingUp && !pauseChanged && !edited &&
             !crossedLeadFlip(p, mode, now)
         ) {
             maxOf(p.transitionDurationMs, p.fadeDurationMs)
