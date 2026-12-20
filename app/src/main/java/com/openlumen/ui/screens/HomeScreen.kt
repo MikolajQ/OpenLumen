@@ -713,7 +713,11 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (expectedEngine == EngineKind.OVERLAY || expectedEngine == EngineKind.KCAL) {
+                        // Some KCAL kernels take the full matrix, and gray with it.
+                        val tintOnly = expectedEngine == EngineKind.OVERLAY ||
+                            expectedEngine == EngineKind.KCAL &&
+                            driverCapabilities?.contains(EngineCapability.COLOR_MATRIX) != true
+                        if (tintOnly) {
                             Text(
                                 stringResource(R.string.home_grayscale_unsupported),
                                 style = MaterialTheme.typography.bodySmall,

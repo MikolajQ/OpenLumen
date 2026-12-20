@@ -8,6 +8,7 @@ import android.provider.Settings
 import com.openlumen.BuildConfig
 import com.openlumen.engine.DriverProbe
 import com.openlumen.engine.RootManager
+import com.openlumen.engine.EngineCapability
 import com.openlumen.engine.engines.KcalEngine
 import com.openlumen.engine.engines.SecureSettingsEngine
 import com.openlumen.engine.engines.SurfaceFlingerEngine
@@ -229,6 +230,8 @@ object DriverReport {
                     is KcalEngine -> {
                         e.activeBasePath?.let {
                             appendLine("    kcal sysfs: $it")
+                            val matrix = EngineCapability.COLOR_MATRIX in e.capabilities
+                            appendLine("    kcal_matrix: ${if (matrix) "yes" else "no"}")
                         }
                     }
                     is SecureSettingsEngine -> secureSettingsLines(

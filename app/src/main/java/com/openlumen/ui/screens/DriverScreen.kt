@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.openlumen.R
+import com.openlumen.engine.EngineCapability
 import com.openlumen.engine.EngineKind
 import com.openlumen.engine.DriverProbe
 import com.openlumen.engine.engines.SecureSettingsEngine
@@ -254,8 +255,18 @@ fun DriverScreen(vm: OpenLumenScreenModel = hiltViewModel<OpenLumenViewModel>())
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
+            val kcalTakesMatrix = probes.any {
+                it.available && it.engine.kind == EngineKind.KCAL &&
+                    EngineCapability.COLOR_MATRIX in it.engine.capabilities
+            }
             Text(
-                text = stringResource(R.string.driver_color_contract),
+                text = stringResource(
+                    if (kcalTakesMatrix) {
+                        R.string.driver_color_contract_kcal_matrix
+                    } else {
+                        R.string.driver_color_contract
+                    }
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(12.dp)

@@ -203,6 +203,7 @@
     <string name="driver_auto_resolved">自動選択: %1$s</string>
     <string name="driver_auto_resolved_none">自動: 利用できるドライバーがありません。オーバーレイ権限を許可するとオーバーレイの代替ドライバーを使えます。</string>
     <string name="driver_color_contract">SurfaceFlinger は完全なカラーマトリクスを保持します。システムの夜間モード、KCAL、Overlay はスカラー近似を使用するため、コントラストは変換後の白色点に一致しますが、黒と中間調は異なる場合があります。</string>
+    <string name="driver_color_contract_kcal_matrix">SurfaceFlinger とこの端末の KCAL カーネルは完全なカラーマトリクスを適用します。KCAL では黒は黒のままなので、スマートダークと黒点・白点には SurfaceFlinger が必要です。システムの夜間モードと Overlay はスカラー近似を使用するため、コントラストは変換後の白色点に一致しますが、黒と中間調は異なる場合があります。</string>
     <string name="driver_force_pinned">利用不可に見えてもこのドライバを使う</string>
     <string name="driver_force_pinned_body">root マネージャーによって応答は異なります。KernelSU と APatch は確認を求めないため、root を取得できない場合は通常、マネージャーの許可リストに OpenLumen を追加すれば済みます。Magisk は確認を求め、応答が遅いと root なしに見えます。これを有効にするととにかく試行し、本当に実行できなければ自動に戻らずエラーを報告します。</string>
     <string name="driver_grant_secure_settings">ADB で WRITE_SECURE_SETTINGS を許可する</string>

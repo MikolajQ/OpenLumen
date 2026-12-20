@@ -8,6 +8,8 @@ import com.openlumen.engine.EngineCapability
 import com.openlumen.engine.EngineKind
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Su
+import com.openlumen.engine.Tint
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,11 +18,21 @@ import kotlinx.coroutines.withContext
 /**
  * Writes to the KCAL kernel driver's sysfs nodes. Requires:
  *   - root
- *   - Qualcomm SoC
- *   - a custom kernel that exposes a KCAL sysfs surface
+ *   - a custom kernel that exposes a KCAL sysfs surface, nearly always on Qualcomm
  *
  * KCAL is a scalar-per-channel driver (no cross-channel matrix). We map LumenMatrix to
  * RGB triplets in 0–255 and combine the dim factor into the per-channel scalar.
+ *
+ * **`kcal_matrix`.** A kernel may put this node next to `kcal`. It takes the whole 3x3
+ * matrix as nine integers in 1/[MATRIX_ONE], row by row, one row per output channel, and
+ * the panel applies it. The two nodes set the same state and the last write wins, so
+ * `kcal` is the diagonal case and writing it, as [clear] does, replaces a matrix. When
+ * the node is there every apply goes through it and the driver reports
+ * [EngineCapability.COLOR_MATRIX]: Ruby, Honey, Grayscale and the colour-vision presets
+ * come out as they do on SurfaceFlinger instead of as their channel scales. A panel that
+ * stores the matrix as clamped colour corners, as the Galaxy A50s does, is only close where
+ * a term is negative; that shows in Tritan's saturated blues. Black always stays black on
+ * that path, so there is still no [EngineCapability.OFFSET].
  *
  * Tied to roadmap candidate **C04** (KCAL variant probing). Different kernel forks
  * place the KCAL surface in different directories — most commonly
@@ -54,11 +66,20 @@ class KcalEngine : ColorEngine {
      * and the colour-vision presets fall back to their channel scales. Gamma is
      * folded into those scales by `LumenMatrix.scaledRgb`, and the panel driver
      * sits below the backlight so dim reaches past its minimum.
+     *
+     * Read after a probe, because only the probe can tell whether this kernel
+     * takes the full matrix.
      */
-    override val capabilities: Set<EngineCapability> = setOf(
-        EngineCapability.PER_CHANNEL_GAMMA,
-        EngineCapability.SUB_MINIMUM_DIM
-    )
+    override val capabilities: Set<EngineCapability>
+        get() = if (takesMatrix) MATRIX_CAPABILITIES else SCALAR_CAPABILITIES
+
+    /**
+     * Whether the last successful probe found `kcal_matrix`. Apart from
+     * [resolvedPaths], which a failed write drops: the kernel has not changed
+     * then, and the screens would call a preset approximated until the next
+     * probe.
+     */
+    @Volatile private var takesMatrix: Boolean = false
 
     @Volatile private var resolvedPaths: Paths? = null
     private val probeMutex = Mutex()
@@ -104,6 +125,7 @@ class KcalEngine : ColorEngine {
             Log.w(TAG, "apply: no resolved KCAL sysfs path; tint will not be visible")
             return@withContext EngineResult.Failure("no resolved KCAL sysfs path")
         }
+        if (paths.matrix != null) return@withContext applyMatrix(paths, paths.matrix, matrix)
         // When the kernel doesn't expose `kcal_min`, OR our probe couldn't
         // read the user's existing minimum, the C166 raise-and-restore
         // path can't kick in. On those panels a per-channel write of 0
@@ -194,6 +216,26 @@ class KcalEngine : ColorEngine {
         }
     }
 
+    /**
+     * The `kcal_matrix` path. No [SAFETY_MIN] and no `kcal_min`: those keep a
+     * channel scale off zero, and here a zero is an ordinary entry that even
+     * the identity is full of.
+     */
+    private suspend fun applyMatrix(paths: Paths, node: String, matrix: LumenMatrix): EngineResult {
+        val exit = Su.runShell(
+            buildString {
+                append("set -e\n")
+                append("echo '1' > '").append(paths.enable).append("'\n")
+                append("echo '").append(toKcalMatrix(matrix).joinToString(" "))
+                append("' > '").append(node).append("'\n")
+            }
+        )
+        invalidateOnFailure(exit, paths, "apply")
+        if (exit != 0) return EngineResult.Failure("KCAL matrix apply failed with exit code $exit")
+        if (matrix != LumenMatrix.IDENTITY) appliedNonIdentity = true
+        return EngineResult.Success
+    }
+
     override suspend fun clear(context: Context): EngineResult = withContext(Dispatchers.IO) {
         // C166 / C257: read the durable record first. A raised `kcal_min` is
         // kernel state we own even when the apply that raised it failed, and
@@ -269,6 +311,7 @@ class KcalEngine : ColorEngine {
             val rgbPath = "$base/kcal"
             val enablePath = "$base/kcal_enable"
             val minPath = "$base/kcal_min"
+            val matrixPath = "$base/kcal_matrix"
             val test = Su.runCommand(
                 "test -e '$rgbPath' && test -e '$enablePath' && echo ok"
             )
@@ -276,18 +319,24 @@ class KcalEngine : ColorEngine {
                 val hasMin = Su.runCommand("test -e '$minPath' && echo ok")
                 val resolvedMin = if (hasMin.exitCode == 0 && hasMin.stdout.contains("ok")) minPath else null
                 val originalMin = if (resolvedMin != null) readIntOrNull("cat '$resolvedMin'") else null
+                val hasMatrix = Su.runCommand("test -e '$matrixPath' && echo ok")
+                val resolvedMatrix =
+                    if (hasMatrix.exitCode == 0 && hasMatrix.stdout.contains("ok")) matrixPath else null
                 val paths = Paths(
                     base = base,
                     rgb = rgbPath,
                     enable = enablePath,
                     min = resolvedMin,
-                    originalMin = originalMin
+                    originalMin = originalMin,
+                    matrix = resolvedMatrix
                 )
                 Log.d(
                     TAG,
                     "probe: KCAL at $base (rgb=${paths.rgb}, enable=${paths.enable}," +
-                        " min=${paths.min ?: "absent"}, originalMin=${paths.originalMin ?: "n/a"})"
+                        " min=${paths.min ?: "absent"}, originalMin=${paths.originalMin ?: "n/a"}," +
+                        " matrix=${paths.matrix ?: "absent"})"
                 )
+                takesMatrix = resolvedMatrix != null
                 resolvedPaths = paths
                 return true
             }
@@ -360,7 +409,9 @@ class KcalEngine : ColorEngine {
         /** Some kernel forks omit kcal_min; null when not present. */
         val min: String?,
         /** Value of `kcal_min` at probe time; null when not readable. */
-        val originalMin: Int?
+        val originalMin: Int?,
+        /** `kcal_matrix`, on the kernels that take a full matrix; null elsewhere. */
+        val matrix: String?
     )
 
     /**
@@ -456,6 +507,48 @@ class KcalEngine : ColorEngine {
          */
         const val SAFETY_MIN: Int = 20
         const val MAX_SCALAR: Int = 255
+
+        /** What 1.0 is in `kcal_matrix`. */
+        const val MATRIX_ONE: Int = 10_000
+
+        /** The kernel turns down an entry outside -4.0..4.0, the range [LumenMatrix] keeps too. */
+        private const val MATRIX_LIMIT: Int = 4 * MATRIX_ONE
+
+        private val SCALAR_CAPABILITIES = setOf(
+            EngineCapability.PER_CHANNEL_GAMMA,
+            EngineCapability.SUB_MINIMUM_DIM
+        )
+
+        private val MATRIX_CAPABILITIES = SCALAR_CAPABILITIES + EngineCapability.COLOR_MATRIX
+
+        /**
+         * [matrix] as `kcal_matrix` takes it: row-major, one row per output.
+         *
+         * The node has no offset. Contrast's own is folded into the rows by
+         * luma, so white lands where SurfaceFlinger puts it, a gray gets its
+         * share and black stays black; on a plain channel scale that is the
+         * white point [LumenMatrix.scalarRgb] sends to `kcal`. Smart Dark is
+         * mostly offset and turns to nonsense without it, so it keeps the
+         * channel scales it has on every driver that cannot show it.
+         */
+        internal fun toKcalMatrix(matrix: LumenMatrix): IntArray {
+            val rows = if (matrix.hasMatrixOffset) {
+                val s = matrix.scalarRgb()
+                floatArrayOf(s[0], 0f, 0f, 0f, s[1], 0f, 0f, 0f, s[2])
+            } else {
+                val m = matrix.surfaceRgbMatrix()
+                val offset = matrix.surfaceOffset()
+                FloatArray(9) { i -> m[i] + offset[i / 3] * LUMA[i % 3] }
+            }
+            return IntArray(9) { i ->
+                val v = rows[i]
+                if (v.isFinite()) (v * MATRIX_ONE).roundToInt().coerceIn(-MATRIX_LIMIT, MATRIX_LIMIT)
+                else if (i % 4 == 0) MATRIX_ONE else 0
+            }
+        }
+
+        /** The weights Ruby and Honey take brightness with. */
+        private val LUMA = floatArrayOf(Tint.LUMA_R, Tint.LUMA_G, Tint.LUMA_B)
 
         internal fun toKcalScalar(scale: Float, floor: Int): Int {
             val clampedFloor = floor.coerceIn(0, MAX_SCALAR)

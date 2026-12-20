@@ -119,8 +119,9 @@ Recorded against the `SecureSettings` driver. Rows captured before 0.8.0 name a 
 
 ## KCAL specifics
 
-- Only relevant on Qualcomm devices with kernels that expose `/sys/devices/platform/kcal_ctrl.0/kcal*`.
-- Tensor (Pixel 6/7/8/9) and Exynos devices are always `n/a` here.
+- Only relevant on devices whose kernel exposes `/sys/devices/platform/kcal_ctrl.0/kcal*` or one of the other directories in `KcalEngine.CANDIDATE_BASES`, which in practice means a custom kernel on Qualcomm.
+- Tensor (Pixel 6/7/8/9) devices are always `n/a` here, and so is Exynos apart from a kernel that adds the nodes to the panel's mDNIe block (`/sys/class/mdnie/mdnie`).
+- A kernel can also offer `kcal_matrix`: nine integers in 1/10000, row by row, one row per output channel (`2990 5870 1140 0 0 0 150 294 57` is Ruby). It shares its state with `kcal` and the last write wins. With it, presets that mix color channels look as they do on SurfaceFlinger; on the Galaxy A50s panel only the saturated blues of Tritan come out a little different. The driver report says `kcal_matrix: yes`.
 - Check the kernel before testing:
   ```bash
   adb shell su -c "ls /sys/devices/platform/kcal_ctrl.0/"

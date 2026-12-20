@@ -227,6 +227,7 @@
     <string name="driver_auto_resolved">Auto picks: %1$s</string>
     <string name="driver_auto_resolved_none">Auto: no driver available. Granting overlay permission installs the Overlay fallback.</string>
     <string name="driver_color_contract">SurfaceFlinger preserves the full color matrix. System Night Light, KCAL, and Overlay use a scalar approximation: contrast matches the transformed white point, while black and midtones may differ.</string>
+    <string name="driver_color_contract_kcal_matrix">SurfaceFlinger and this phone\'s KCAL kernel take the full color matrix. KCAL keeps black at black, so Smart Dark and the black and white points need SurfaceFlinger. System Night Light and Overlay use a scalar approximation: contrast matches the transformed white point, while black and midtones may differ.</string>
     <string name="driver_force_pinned">Use this driver even if it looks unavailable</string>
     <string name="driver_force_pinned_body">Root managers answer differently. KernelSU and APatch never prompt, so a driver that cannot get root there usually just needs OpenLumen added to the manager\'s allowlist. Magisk does prompt, and a slow answer reads as no root. Turn this on to try the driver anyway. If it really can\'t run, the filter reports the error instead of switching back to Auto.</string>
     <string name="driver_grant_secure_settings">Grant WRITE_SECURE_SETTINGS via ADB</string>
