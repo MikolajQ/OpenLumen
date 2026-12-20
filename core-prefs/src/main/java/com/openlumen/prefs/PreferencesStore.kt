@@ -169,6 +169,8 @@ class PreferencesStore(
                 // #19: the refresh hold costs this phone's battery, and
                 // another phone's screen may not have the same rates.
                 keepTopRefreshRate = false,
+                // A file never asks another phone to run something at startup.
+                filterFromBoot = false,
                 // A pause is minutes long and belongs to this phone.
                 pausedUntilMs = 0L
             )
@@ -417,6 +419,7 @@ class PreferencesStore(
                         // #19: a file from another phone never turns on a
                         // battery cost here.
                         keepTopRefreshRate = current.keepTopRefreshRate,
+                        filterFromBoot = current.filterFromBoot,
                         pausedUntilMs = current.pausedUntilMs
                     ),
                     enabled = current.enabled

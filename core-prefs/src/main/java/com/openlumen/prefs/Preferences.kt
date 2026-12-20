@@ -386,6 +386,16 @@ data class Preferences(
      */
     val keepTopRefreshRate: Boolean = false,
     /**
+     * Keep a script in the root manager's startup folder that sets the KCAL
+     * filter before Android starts, so a restart at night does not show the
+     * lock screen unfiltered until apps may run.
+     *
+     * Off by default because it writes outside the app's own storage, and
+     * device-local like [keepTopRefreshRate]: the script names this phone's
+     * kernel nodes.
+     */
+    val filterFromBoot: Boolean = false,
+    /**
      * Wall-clock time, in epoch milliseconds, until which the filter stands
      * down without switching off: the notification's pause. The schedule
      * runs on underneath and takes over again when the time passes. 0 or any

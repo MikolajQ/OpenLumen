@@ -126,23 +126,7 @@ class KcalEngine : ColorEngine {
             return@withContext EngineResult.Failure("no resolved KCAL sysfs path")
         }
         if (paths.matrix != null) return@withContext applyMatrix(paths, paths.matrix, matrix)
-        // When the kernel doesn't expose `kcal_min`, OR our probe couldn't
-        // read the user's existing minimum, the C166 raise-and-restore
-        // path can't kick in. On those panels a per-channel write of 0
-        // can cause flicker or a black-frame artifact at the boundary
-        // (this is what `kcal_min` exists to prevent). Clamp the scaled
-        // channels at the app layer to the same SAFETY_MIN floor as a
-        // defensive fallback. AMOLED-clamp users opting into true zero
-        // already accept that risk and write through `LumenMatrix.scaledRgb`
-        // which can return 0; we only enforce this floor when AMOLED
-        // clamp is off so we don't surprise the opt-in workflow.
-        val needAppLevelFloor =
-            paths.min == null || paths.originalMin == null
-        val appFloor = if (needAppLevelFloor && !matrix.amoledClamp) SAFETY_MIN else 0
-        val s = matrix.scalarRgb()
-        val r = toKcalScalar(s[0], appFloor)
-        val g = toKcalScalar(s[1], appFloor)
-        val b = toKcalScalar(s[2], appFloor)
+        val value = scalarValue(paths, matrix)
 
         // C166: only touch kcal_min when the user's original value is below our
         // safety floor. The `set -e` plus the trailing `|| true` on the min
@@ -198,7 +182,7 @@ class KcalEngine : ColorEngine {
             append("set -e\n")
             append("echo '1' > '").append(paths.enable).append("'\n")
             append(minWriteScript)
-            append("echo '$r $g $b' > '").append(paths.rgb).append("'\n")
+            append("echo '$value' > '").append(paths.rgb).append("'\n")
         }
         val exit = Su.runShell(script)
         // Again, after the script. The record goes in before it so a crash
@@ -214,6 +198,40 @@ class KcalEngine : ColorEngine {
         } else {
             EngineResult.Failure("KCAL apply failed with exit code $exit")
         }
+    }
+
+    /** What `kcal` gets for [matrix]: three channel scales. */
+    private fun scalarValue(paths: Paths, matrix: LumenMatrix): String {
+        // When the kernel doesn't expose `kcal_min`, OR our probe couldn't
+        // read the user's existing minimum, the C166 raise-and-restore
+        // path can't kick in. On those panels a per-channel write of 0
+        // can cause flicker or a black-frame artifact at the boundary
+        // (this is what `kcal_min` exists to prevent). Clamp the scaled
+        // channels at the app layer to the same SAFETY_MIN floor as a
+        // defensive fallback. AMOLED-clamp users opting into true zero
+        // already accept that risk and write through `LumenMatrix.scaledRgb`
+        // which can return 0; we only enforce this floor when AMOLED
+        // clamp is off so we don't surprise the opt-in workflow.
+        val needAppLevelFloor =
+            paths.min == null || paths.originalMin == null
+        val appFloor = if (needAppLevelFloor && !matrix.amoledClamp) SAFETY_MIN else 0
+        val s = matrix.scalarRgb()
+        val r = toKcalScalar(s[0], appFloor)
+        val g = toKcalScalar(s[1], appFloor)
+        val b = toKcalScalar(s[2], appFloor)
+        return "$r $g $b"
+    }
+
+    /** The two nodes that put a filter on the panel: [value] takes it, [enable] switches it on. */
+    data class Nodes(val value: String, val enable: String)
+
+    /** Where [nodeValue] goes on this kernel, or null until a probe has found it. For [com.openlumen.engine.EarlyBootScript]. */
+    val nodes: Nodes?
+        get() = resolvedPaths?.let { Nodes(value = it.matrix ?: it.rgb, enable = it.enable) }
+
+    /** What [apply] would write for [matrix], or null until a probe has found the nodes. */
+    fun nodeValue(matrix: LumenMatrix): String? = resolvedPaths?.let {
+        if (it.matrix != null) toKcalMatrix(matrix).joinToString(" ") else scalarValue(it, matrix)
     }
 
     /**

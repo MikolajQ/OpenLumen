@@ -190,4 +190,21 @@ class KcalMatrixTest {
         assertThat(engine.apply(context, Presets.RUBY)).isInstanceOf(EngineResult.Failure::class.java)
         assertThat(engine.capabilities).contains(EngineCapability.COLOR_MATRIX)
     }
+
+    @Test fun `the early boot script gets the numbers the driver writes`() {
+        for (hasMatrix in listOf(true, false)) {
+            kernelHasMatrix = hasMatrix
+            scripts.clear()
+            val engine = KcalEngine()
+            assertThat(engine.nodes).isNull()
+            assertThat(engine.nodeValue(Presets.RUBY)).isNull()
+
+            runBlocking { assertThat(engine.apply(context, Presets.RUBY)).isEqualTo(EngineResult.Success) }
+
+            val nodes = checkNotNull(engine.nodes)
+            assertThat(nodes.value).isEqualTo(if (hasMatrix) "$base/kcal_matrix" else "$base/kcal")
+            assertThat(nodes.enable).isEqualTo("$base/kcal_enable")
+            assertThat(scripts.last()).contains("echo '${engine.nodeValue(Presets.RUBY)}' > '${nodes.value}'")
+        }
+    }
 }

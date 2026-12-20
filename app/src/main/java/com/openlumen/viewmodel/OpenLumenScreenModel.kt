@@ -196,6 +196,9 @@ interface OpenLumenScreenModel {
     /** #19: ask Android to keep the screen at its fastest rate while the filter is on. */
     fun setKeepTopRefreshRate(keep: Boolean): Job = Job()
 
+    /** Put the KCAL filter on before Android starts, through a root startup script. */
+    fun setFilterFromBoot(on: Boolean): Job = Job()
+
     companion object {
         // Shared and permanently empty. `get() = MutableStateFlow(null)` handed
         // out a new flow on every read, so anything collecting one of these in

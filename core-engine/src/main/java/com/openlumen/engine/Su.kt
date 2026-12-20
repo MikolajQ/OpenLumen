@@ -38,7 +38,9 @@ object Su {
     private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     suspend fun isAvailable(): Boolean =
-        probeAvailability { runCommandInternal("id", timeoutMs = PROBE_TIMEOUT_MS) }
+        probeAvailability {
+            commandRunnerForTest?.invoke("id") ?: runCommandInternal("id", timeoutMs = PROBE_TIMEOUT_MS)
+        }
 
     private suspend fun probeAvailability(probe: suspend () -> SuResult): Boolean =
         withContext(Dispatchers.IO) {

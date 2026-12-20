@@ -47,6 +47,7 @@ This document is **not** a formal security certification. It's a written record 
               - CDM: reflection -> system_server (privileged)
               - SF:  su -> service call SurfaceFlinger 1015
               - KCAL: su -> /sys/devices/platform/kcal_ctrl.0/*
+                (opt-in: su -> /data/adb/post-fs-data.d/com.openlumen.sh)
               - Overlay: WindowManager.addView (TYPE_APPLICATION_OVERLAY)
 ```
 

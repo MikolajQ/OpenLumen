@@ -72,6 +72,16 @@ class DriverReportTest {
     }
 
     @Test
+    fun `report says whether a script sets the filter before the lock screen`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+
+        assertThat(DriverReport.build(context, Preferences(filterFromBoot = true), emptyList()))
+            .contains("Filter before the lock screen: true\n")
+        assertThat(DriverReport.build(context, Preferences(), emptyList()))
+            .contains("Filter before the lock screen: false\n")
+    }
+
+    @Test
     fun `report says when Shizuku was not checked or not running`() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
 

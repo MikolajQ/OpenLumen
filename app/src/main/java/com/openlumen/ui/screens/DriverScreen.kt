@@ -113,8 +113,8 @@ fun DriverScreen(vm: OpenLumenScreenModel = hiltViewModel<OpenLumenViewModel>())
 
         // Resolve which engine the "Auto" choice would pick right now from
         // the same ordered capability resolver used by EngineController.
-        val autoResolvedLabelRes: Int? = DriverProbe.bestAvailableKind(probes, driverTargets(prefs))
-            ?.let(::engineKindLabelRes)
+        val autoResolvedKind = DriverProbe.bestAvailableKind(probes, driverTargets(prefs))
+        val autoResolvedLabelRes: Int? = autoResolvedKind?.let(::engineKindLabelRes)
 
         choices.forEach { (kind, label) ->
             val availability = kind.toEngineKind()
@@ -446,6 +446,13 @@ fun DriverScreen(vm: OpenLumenScreenModel = hiltViewModel<OpenLumenViewModel>())
         AppSaturationCard(vm = vm, levels = prefs.appSaturation)
 
         TopRefreshRateCard(vm = vm, keep = prefs.keepTopRefreshRate)
+
+        val kcalInUse = when (prefs.engine) {
+            EngineKindDto.Kcal -> probes.any { it.engine.kind == EngineKind.KCAL && it.available }
+            EngineKindDto.Auto -> autoResolvedKind == EngineKind.KCAL
+            else -> false
+        }
+        if (kcalInUse) EarlyBootFilterCard(vm = vm, on = prefs.filterFromBoot)
 
         Spacer(Modifier.height(4.dp))
 

@@ -19,7 +19,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal class DirectBootMirror(
     private val store: DirectBootStateStore,
-    private val logTag: String
+    private val logTag: String,
+    /** The filter is off, however that came about. Whatever else would bring it back at a restart goes with it. */
+    private val onDisabled: () -> Unit = {}
 ) {
     private val lastMirroredState = AtomicReference<DirectBootState?>(null)
 
@@ -29,6 +31,7 @@ internal class DirectBootMirror(
         matrix: LumenMatrix,
         upcoming: List<DirectBootStep> = emptyList()
     ) {
+        if (!prefs.enabled) onDisabled()
         val next = DirectBootState(
             enabled = prefs.enabled,
             active = active,
@@ -54,6 +57,7 @@ internal class DirectBootMirror(
     }
 
     suspend fun markDisabled() {
+        onDisabled()
         store.update { it.copy(enabled = false, active = false) }
         lastMirroredState.set(null)
     }

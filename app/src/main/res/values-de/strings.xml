@@ -248,6 +248,9 @@
     <string name="driver_top_refresh_body">Bittet Android, den Bildschirm bei %1$d Hz zu halten, solange OpenLumen an ist. Das braucht mehr Akku. Energiesparmodus und die Einstellung des Telefons für flüssige Bewegungen haben weiter Vorrang, und eine App, die eine niedrigere Rate möchte, bekommt sie dann eventuell nicht.</string>
     <string name="driver_top_refresh_single">Dieser Bildschirm hat nur eine Bildwiederholrate (%1$d Hz), es gibt also nichts Schnelleres zu halten.</string>
     <string name="driver_top_refresh_needs_overlay">Dafür muss die Anzeige über anderen Apps erlaubt sein. OpenLumen fragt die Rate über ein winziges, unsichtbares Fenster an.</string>
+    <string name="driver_early_boot_title">Filter vor dem Sperrbildschirm</string>
+    <string name="driver_early_boot_body">Nach einem Neustart lässt Android Apps erst starten, wenn der Sperrbildschirm schon da ist, deshalb fehlt der Filter in den ersten Sekunden. Ist dies an, hält OpenLumen ein kleines Skript im Startordner des Root-Managers (post-fs-data.d) bereit, das den Filter früher setzt. Beim Ausschalten wird es entfernt.</string>
+    <string name="driver_early_boot_failed">OpenLumen konnte das Skript nicht schreiben. Prüfe im Root-Manager, ob OpenLumen noch Root hat.</string>
     <string name="driver_copy_report">Bericht kopieren</string>
     <string name="driver_share_report">Bericht teilen</string>
     <string name="driver_report_subject">OpenLumen Treiberbericht</string>

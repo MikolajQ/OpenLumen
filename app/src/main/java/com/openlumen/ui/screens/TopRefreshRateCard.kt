@@ -70,7 +70,7 @@ internal fun TopRefreshRateCard(vm: OpenLumenScreenModel, keep: Boolean) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when {
                 !ui.canHold -> {
-                    TopRefreshSwitchRow(title = title, checked = false, enabled = false, onChange = {})
+                    DriverSwitchRow(title = title, checked = false, enabled = false, onChange = {})
                     CardNote(stringResource(R.string.driver_top_refresh_single, ui.topHz))
                 }
                 !ui.overlayGranted -> {
@@ -93,7 +93,7 @@ internal fun TopRefreshRateCard(vm: OpenLumenScreenModel, keep: Boolean) {
                     }
                 }
                 else -> {
-                    TopRefreshSwitchRow(
+                    DriverSwitchRow(
                         title = title,
                         checked = keep,
                         enabled = true,
@@ -112,7 +112,7 @@ internal fun TopRefreshRateCard(vm: OpenLumenScreenModel, keep: Boolean) {
  * driver does.
  */
 @Composable
-private fun TopRefreshSwitchRow(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun DriverSwitchRow(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -135,7 +135,7 @@ private fun TopRefreshSwitchRow(title: String, checked: Boolean, enabled: Boolea
 }
 
 @Composable
-private fun CardNote(text: String) {
+internal fun CardNote(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,

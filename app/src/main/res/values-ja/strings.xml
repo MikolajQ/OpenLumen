@@ -248,6 +248,9 @@
     <string name="driver_top_refresh_body">OpenLumen がオンの間、画面を %1$d Hz に保つよう Android に求めるため、電池の消費が増えます。省電力モードと端末のなめらかな表示の設定が引き続き優先され、低いレートを求めるアプリはそのレートにならないことがあります。</string>
     <string name="driver_top_refresh_single">この画面のリフレッシュレートは 1 つだけ（%1$d Hz）なので、保つべき速いレートはありません。</string>
     <string name="driver_top_refresh_needs_overlay">他のアプリの上に表示する許可が必要です。OpenLumen は見えない小さなウィンドウを通じてレートを求めます。</string>
+    <string name="driver_early_boot_title">ロック画面の前からフィルターを適用</string>
+    <string name="driver_early_boot_body">再起動後、Android はロック画面が表示されてからアプリを起動するため、最初の数秒はフィルターがかかりません。これをオンにすると、OpenLumen は root マネージャーの起動フォルダー（post-fs-data.d）に小さなスクリプトを置き、それより前にフィルターを適用します。オフにするとスクリプトは削除されます。</string>
+    <string name="driver_early_boot_failed">OpenLumen はスクリプトを書き込めませんでした。root マネージャーで、OpenLumen に root がまだ許可されているか確認してください。</string>
     <string name="driver_copy_report">レポートをコピー</string>
     <string name="driver_share_report">レポートを共有</string>
     <string name="driver_report_subject">OpenLumen ドライバーレポート</string>

@@ -15,6 +15,7 @@ import com.openlumen.engine.LUMA_R
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Presets
 import com.openlumen.engine.Su
+import com.openlumen.engine.engines.KcalEngine
 import com.openlumen.engine.engines.OverlayEngine
 import com.openlumen.engine.withGrayscale
 import com.openlumen.prefs.DirectBootState
@@ -386,6 +387,9 @@ internal class EngineController(
 
     /** The driver currently applying, or null before the first engine is chosen. */
     fun activeEngineKind(): EngineKind? = engine?.kind
+
+    /** The KCAL driver while it is the one applying, for [EarlyBootFilter]. */
+    fun activeKcal(): KcalEngine? = engine as? KcalEngine
 
     /**
      * The service read at start that the filter was off, so the display shows

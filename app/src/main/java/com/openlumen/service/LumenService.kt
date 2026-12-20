@@ -145,7 +145,10 @@ class LumenService : LifecycleService() {
     private val lastAppliedPrefs = AtomicReference<Preferences?>(null)
     private val ambientLightGate = AmbientLightGate()
     private val directBootMirror: DirectBootMirror by lazy {
-        DirectBootMirror(directBootState, tag)
+        DirectBootMirror(directBootState, tag, onDisabled = earlyBootFilter::drop)
+    }
+    private val earlyBootFilter: EarlyBootFilter by lazy {
+        EarlyBootFilter(this, scope = lifecycleScope, removalScope = ServiceStopScope, logTag = tag)
     }
 
     /**
@@ -900,11 +903,14 @@ class LumenService : LifecycleService() {
         } else {
             p.fadeDurationMs
         }
-        directBootMirror.mirror(
-            p,
+        val upcoming = directBootSteps(p, mode, now)
+        directBootMirror.mirror(p, active = shouldBeActive, matrix = matrix, upcoming = upcoming)
+        earlyBootFilter.update(
+            on = p.filterFromBoot,
+            kcal = engineController.activeKcal(),
             active = shouldBeActive,
             matrix = matrix,
-            upcoming = directBootSteps(p, mode, now)
+            upcoming = upcoming
         )
         // Inside the stretch of a schedule transition the clock decides how
         // far along the screen is (see [scheduleTransitionAt]).

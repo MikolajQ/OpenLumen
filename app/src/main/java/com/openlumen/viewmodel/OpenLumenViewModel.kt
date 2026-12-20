@@ -627,6 +627,10 @@ class OpenLumenViewModel @Inject constructor(
         prefs.update { it.copy(keepTopRefreshRate = keep) }
     }
 
+    override fun setFilterFromBoot(on: Boolean) = viewModelScope.launch {
+        prefs.update { it.copy(filterFromBoot = on) }
+    }
+
     private val _exportResult = MutableStateFlow<String?>(null)
     override val exportResult: StateFlow<String?> = _exportResult.asStateFlow()
 

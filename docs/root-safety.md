@@ -39,6 +39,11 @@ Auto mode selects a root engine by default when root is detected, preferring `Su
 
 - **Wrong sysfs path.** Some kernels ship KCAL at `/sys/devices/platform/kcal_ctrl.0/` and others at variations like `/sys/class/leds/lcd-backlight/kcal*`. OpenLumen only handles the former, and the latter shows as "Not available".
 - **Bad value written.** KCAL writes are persistent until the kernel module reloads. Writing `0,0,0` to `kcal` (RGB triplet) gives you a black screen until you fix it.
+- **A script that sets the filter at startup.** "Filter before the lock screen" on the Driver tab is off until you turn it on. While it's on, OpenLumen keeps `/data/adb/post-fs-data.d/com.openlumen.sh`, which Magisk, KernelSU and APatch run before the boot animation. It writes the same value the app would write a few seconds later. It's removed when you turn the switch or the filter off, or pick another driver. If that removal fails, or you uninstall OpenLumen or clear its data, it deletes itself at the next start without setting anything. To remove it by hand:
+
+  ```bash
+  adb shell su -c "rm -f /data/adb/post-fs-data.d/com.openlumen.sh"
+  ```
 - **Conflict with other KCAL apps.** Don't run two KCAL tools at once. The last writer wins, but apply order during boot is non-deterministic.
 
 ### SecureSettings

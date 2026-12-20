@@ -13,6 +13,7 @@ import com.openlumen.engine.engines.KcalEngine
 import com.openlumen.engine.engines.SecureSettingsEngine
 import com.openlumen.engine.engines.SurfaceFlingerEngine
 import com.openlumen.prefs.Preferences
+import com.openlumen.service.EarlyBootFilter
 import com.openlumen.service.ExactAlarmAccess
 import com.openlumen.shizuku.ShizukuSnapshot
 import java.lang.reflect.InvocationTargetException
@@ -285,6 +286,8 @@ object DriverReport {
         // package names would list apps the user has installed (C287).
         appendLine("Per-app saturation: ${prefs.appSaturation.size} app(s)")
         appendLine("Keep top refresh rate: ${prefs.keepTopRefreshRate}")
+        val script = if (EarlyBootFilter.writeFailed.value) " (script not written)" else ""
+        appendLine("Filter before the lock screen: ${prefs.filterFromBoot}$script")
         appendLine()
     }
 

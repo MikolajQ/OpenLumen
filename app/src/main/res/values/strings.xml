@@ -279,6 +279,10 @@
     <string name="driver_top_refresh_body">Asks Android to keep the screen at %1$d Hz while OpenLumen is on, which uses more battery. Battery saver and your phone\'s own smooth display setting still come first, and an app that wants a slower rate may not get it.</string>
     <string name="driver_top_refresh_single">This screen has one refresh rate (%1$d Hz), so there\'s nothing faster to keep.</string>
     <string name="driver_top_refresh_needs_overlay">This needs display over other apps. OpenLumen asks for the rate through a tiny window you can\'t see.</string>
+    <!-- post-fs-data.d is a folder name and stays as it is. -->
+    <string name="driver_early_boot_title">Filter before the lock screen</string>
+    <string name="driver_early_boot_body">After a restart, Android only lets apps start once the lock screen is up, so the first seconds have no filter. With this on, OpenLumen keeps a small script in your root manager\'s startup folder (post-fs-data.d) that sets the filter earlier. Turning this off removes it.</string>
+    <string name="driver_early_boot_failed">OpenLumen couldn\'t write the script. Check in your root manager that it still has root.</string>
     <string name="driver_copy_report">Copy report</string>
     <string name="driver_share_report">Share report</string>
     <string name="driver_report_subject">OpenLumen driver report</string>
