@@ -817,21 +817,29 @@ class LumenService : LifecycleService() {
     }
 
     /**
+     * Whether a turn-on overtook the settings a stop is acting on. The count
+     * is read first: a write it no longer covers has landed, so the stored
+     * settings show it. Before the first unlock there is nothing to read.
+     */
+    private suspend fun turnedBackOn(): Boolean =
+        pendingEnableWrites.get() > 0 || (isUserUnlocked() && prefs.flow.first().enabled)
+
+    /**
      * [fadeMs] 0 is the direct-boot path too, where the credential-protected
      * preferences the re-check below reads are not available yet.
      */
     private suspend fun clearAndStop(fadeMs: Long = 0L) {
-        // The emission that follows the pending write decides instead.
-        if (pendingEnableWrites.get() > 0) return
+        // The emission that follows the turn-on decides instead.
+        if (turnedBackOn()) return
         if (fadeMs > 0L) {
             engineController.fadeToIdentity(fadeMs)
             // Turned back on while it faded: the queued emission takes it
             // from here, from wherever the fade got to.
-            if (prefs.flow.first().enabled) return
+            if (turnedBackOn()) return
         }
         engineController.hardClearOutputs("filter disabled")
         // A turn-on that arrived during the clear.
-        if (pendingEnableWrites.get() > 0) return
+        if (turnedBackOn()) return
         stopAfterTurnOff()
     }
 
@@ -874,7 +882,7 @@ class LumenService : LifecycleService() {
         if (!blunt) {
             engineController.fadeToIdentity(latestPrefs.get()?.fadeDurationMs ?: 0L)
             // Turned back on while it faded, as in clearAndStop.
-            if (isUserUnlocked() && prefs.flow.first().enabled) {
+            if (turnedBackOn()) {
                 leaveOffNotification = false
                 return
             }
