@@ -359,9 +359,12 @@
     <string name="notif_status_standby">待機中、フィルターは未適用</string>
     <string name="notif_title_paused">OpenLumen 一時停止中</string>
     <string name="notif_status_paused">%1$s に再開</string>
+    <string name="notif_title_off">OpenLumen オフ</string>
+    <string name="notif_status_off">オンにするまでフィルターはオフのままです</string>
     <string name="notif_intensity_label">強度</string>
     <string name="notif_intensity_step">強度を %1$d%% にする</string>
     <string name="notif_action_off">オフにする</string>
+    <string name="notif_action_on">オンにする</string>
     <string name="notif_action_pause_15">15分一時停止</string>
     <string name="notif_action_pause_30">30分一時停止</string>
     <string name="notif_action_resume">再開</string>

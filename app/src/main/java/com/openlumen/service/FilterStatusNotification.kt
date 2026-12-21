@@ -37,6 +37,7 @@ internal object FilterStatusNotification {
     private const val RC_PAUSE_SHORT = 5
     private const val RC_PAUSE_LONG = 6
     private const val RC_RESUME = 7
+    private const val RC_ON = 8
     private const val RC_STEP_BASE = 100
 
     const val PAUSE_SHORT_MINUTES = 15
@@ -143,6 +144,34 @@ internal object FilterStatusNotification {
         }
         return builder.build()
     }
+
+    /**
+     * What the notification's Turn off leaves behind. The service is gone by
+     * then, so this one is not ongoing: a swipe is the user saying they are
+     * done with it. The button starts the service, which Android allows from
+     * the background for a tap on a notification.
+     */
+    fun buildOff(context: Context): Notification =
+        NotificationCompat.Builder(context, context.getString(R.string.notif_channel_id))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.notif_title_off))
+            .setContentText(context.getString(R.string.notif_status_off))
+            .setContentIntent(activity(context))
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .addAction(
+                0,
+                context.getString(R.string.notif_action_on),
+                PendingIntent.getForegroundService(
+                    context, RC_ON,
+                    LumenService.turnOnIntent(context),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .build()
 
     private fun textViews(context: Context, content: Content, layout: Int): RemoteViews =
         RemoteViews(context.packageName, layout).apply {

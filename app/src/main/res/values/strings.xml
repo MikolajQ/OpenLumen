@@ -405,9 +405,12 @@
     <string name="notif_status_standby">Standby, filter not applied</string>
     <string name="notif_title_paused">OpenLumen paused</string>
     <string name="notif_status_paused">Back at %1$s</string>
+    <string name="notif_title_off">OpenLumen off</string>
+    <string name="notif_status_off">Filter off until you turn it on</string>
     <string name="notif_intensity_label">Intensity</string>
     <string name="notif_intensity_step">Set intensity to %1$d%%</string>
     <string name="notif_action_off">Turn off</string>
+    <string name="notif_action_on">Turn on</string>
     <string name="notif_action_pause_15">Pause 15 min</string>
     <string name="notif_action_pause_30">Pause 30 min</string>
     <string name="notif_action_resume">Resume</string>

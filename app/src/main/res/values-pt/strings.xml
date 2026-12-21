@@ -359,9 +359,12 @@
     <string name="notif_status_standby">Em espera, filtro não aplicado</string>
     <string name="notif_title_paused">OpenLumen pausado</string>
     <string name="notif_status_paused">Volta às %1$s</string>
+    <string name="notif_title_off">OpenLumen desligado</string>
+    <string name="notif_status_off">Filtro desligado até você ligar</string>
     <string name="notif_intensity_label">Intensidade</string>
     <string name="notif_intensity_step">Definir a intensidade em %1$d%%</string>
     <string name="notif_action_off">Desligar</string>
+    <string name="notif_action_on">Ligar</string>
     <string name="notif_action_pause_15">Pausar 15 min</string>
     <string name="notif_action_pause_30">Pausar 30 min</string>
     <string name="notif_action_resume">Retomar</string>

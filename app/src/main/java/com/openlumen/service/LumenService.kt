@@ -141,6 +141,16 @@ class LumenService : LifecycleService() {
      */
     private val pendingEnableWrites = AtomicInteger(0)
 
+    /**
+     * Set by the notification's Turn off: the notification stays behind with
+     * a Turn on button when the service stops. The other ways to switch off
+     * have their own switch right there, and the emergency off clears it all.
+     */
+    @Volatile private var leaveOffNotification = false
+
+    /** The notification is no longer this service's; a late status post must not replace it. */
+    @Volatile private var notificationHandedOver = false
+
     /** The settings the last apply ran with; see [settingsMovedPhase]. */
     private val lastAppliedPrefs = AtomicReference<Preferences?>(null)
     private val ambientLightGate = AmbientLightGate()
@@ -611,7 +621,7 @@ class LumenService : LifecycleService() {
     private val lastNotificationActive = AtomicReference<Boolean?>(null)
 
     private fun updateNotification(p: Preferences, active: Boolean, force: Boolean = false) {
-        if (!p.enabled) return
+        if (!p.enabled || notificationHandedOver) return
         if (!force && lastNotificationActive.get() == active) return
         lastNotificationActive.set(active)
 
@@ -820,10 +830,36 @@ class LumenService : LifecycleService() {
             if (prefs.flow.first().enabled) return
         }
         engineController.hardClearOutputs("filter disabled")
+        // A turn-on that arrived during the clear.
+        if (pendingEnableWrites.get() > 0) return
+        stopAfterTurnOff()
+    }
+
+    /**
+     * Stop, and after the notification's own Turn off leave the notification
+     * behind as an ordinary one that says so and offers Turn on. The system
+     * keeps it, so nothing of the app has to stay running for it. The next
+     * start of the service posts over it under the same id.
+     */
+    private fun stopAfterTurnOff() {
+        if (leaveOffNotification) {
+            leaveOffNotification = false
+            notificationHandedOver = true
+            runCatching {
+                // Detached first: a post while the service still holds the
+                // notification would go down with it.
+                stopForeground(STOP_FOREGROUND_DETACH)
+                getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIFICATION_ID, FilterStatusNotification.buildOff(this))
+            }.onFailure { Log.w(tag, "off notification failed: ${it.message}") }
+        }
         stopSelf()
     }
 
     private suspend fun turnOffImmediately(source: String, blunt: Boolean) {
+        // Before the write: the preferences observer sees it too, and either
+        // of the two may be the one that stops the service.
+        leaveOffNotification = !blunt
         if (isUserUnlocked()) {
             val disabledPrefs = (latestPrefs.get() ?: Preferences()).copy(enabled = false)
             directBootMirror.mirror(disabledPrefs, active = false, matrix = LumenMatrix.IDENTITY)
@@ -835,14 +871,21 @@ class LumenService : LifecycleService() {
         }
         // The notification's Off fades like the switch; the emergency off and
         // automation, which waits for the acknowledgement, stay immediate.
-        if (!blunt) engineController.fadeToIdentity(latestPrefs.get()?.fadeDurationMs ?: 0L)
+        if (!blunt) {
+            engineController.fadeToIdentity(latestPrefs.get()?.fadeDurationMs ?: 0L)
+            // Turned back on while it faded, as in clearAndStop.
+            if (isUserUnlocked() && prefs.flow.first().enabled) {
+                leaveOffNotification = false
+                return
+            }
+        }
         engineController.hardClearOutputs("turn off from $source", blunt = blunt)
         // After the clear, not before. The mirror above is written first on
         // purpose, so a process killed mid-clear does not restore the tint on
         // the next boot; that means it cannot tell anyone the clear actually
         // happened. This can, and the automation receiver waits for it.
         TurnOffAcknowledgement.record(this)
-        stopSelf()
+        stopAfterTurnOff()
     }
 
     /**
@@ -1284,6 +1327,10 @@ class LumenService : LifecycleService() {
          * outside the app can set this.
          */
         const val EXTRA_ORDINARY_TURN_OFF = "com.openlumen.extra.ORDINARY_TURN_OFF"
+
+        /** The Turn on intent of the notification a turn-off leaves behind. */
+        internal fun turnOnIntent(context: Context): Intent =
+            Intent(context, LumenService::class.java).setAction(ACTION_TURN_ON)
 
         /** The Turn off intent the foreground notification fires. */
         internal fun ordinaryTurnOffIntent(context: Context): Intent =
