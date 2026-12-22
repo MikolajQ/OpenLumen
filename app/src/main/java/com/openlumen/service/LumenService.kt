@@ -153,6 +153,14 @@ class LumenService : LifecycleService() {
 
     /** The settings the last apply ran with; see [settingsMovedPhase]. */
     private val lastAppliedPrefs = AtomicReference<Preferences?>(null)
+
+    /**
+     * When the schedule transition started that an edit of the settings moved
+     * the phase into, or null. Its stretch is skipped while it lasts: the edit
+     * took the short fade to the full phase, and following the clock after it
+     * would take the screen back to a point on the way.
+     */
+    @Volatile private var skippedTransitionStartMs: Long? = null
     private val ambientLightGate = AmbientLightGate()
     private val directBootMirror: DirectBootMirror by lazy {
         DirectBootMirror(directBootState, tag, onDisabled = earlyBootFilter::drop)
@@ -964,8 +972,17 @@ class LumenService : LifecycleService() {
             upcoming = upcoming
         )
         // Inside the stretch of a schedule transition the clock decides how
-        // far along the screen is (see [scheduleTransitionAt]).
-        val transition = if (paused) null else scheduleTransitionAt(p, mode, phase, lightActive, now)
+        // far along the screen is (see [scheduleTransitionAt]), unless an edit
+        // put the phase there (see [skippedTransitionStartMs]).
+        val transition = if (paused) {
+            null
+        } else {
+            scheduleTransitionAt(p, mode, phase, lightActive, now)?.let { running ->
+                val startMs = running.startedAt.toInstant().toEpochMilli()
+                if (edited) skippedTransitionStartMs = startMs
+                running.takeUnless { startMs == skippedTransitionStartMs }
+            }
+        }
         if (transition != null) {
             engineController.applyScheduleTransition(
                 shouldBeActive = shouldBeActive,

@@ -1,11 +1,13 @@
 package com.openlumen.service
 
 import android.app.Application
+import android.content.Intent
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Su
 import com.openlumen.prefs.EngineKindDto
+import com.openlumen.prefs.MatrixDto
 import com.openlumen.prefs.Preferences
 import com.openlumen.prefs.PreferencesStore
 import com.openlumen.prefs.ScheduleDto
@@ -131,5 +133,54 @@ class ManualPhaseChangeTest {
 
         assertThat(settingsMovedPhase(off, on, lightActive = true, now = noon, modeOf = ::modeOf)).isTrue()
         assertThat(settingsMovedPhase(on, on, lightActive = true, now = noon, modeOf = ::modeOf)).isFalse()
+    }
+
+    @Test fun `a window moved over now shows the full filter and keeps it`() {
+        // Ten minutes into the evening transition of the window it is moved to.
+        val now = ZonedDateTime.now()
+        val tinted = outside.copy(
+            activePresetKey = Preferences.CUSTOM_PRESET_KEY,
+            customMatrix = MatrixDto(r = 1f, g = 0.6f, b = 0.3f)
+        )
+        val moved = tinted.copy(
+            schedule = tinted.schedule.copy(
+                startHour = now.minusMinutes(10).hour,
+                startMinute = now.minusMinutes(10).minute,
+                endHour = now.plusHours(8).hour,
+                endMinute = now.minute
+            )
+        )
+        val tint = phaseMatrix(moved, FilterPhase.NIGHT, now)
+        startWith(tinted)
+        assertWithMessage("nothing on screen outside the schedule").that(shows(LumenMatrix.IDENTITY)).isTrue()
+
+        prefs.updateWhileLooping { moved }
+        assertWithMessage("full filter, not a point on the way").that(shows(tint)).isTrue()
+        assertWithMessage("stays there").that(holds(tint)).isTrue()
+
+        // A pause and its end decide again, and the clock must not take over.
+        send(LumenService.ACTION_PAUSE)
+        assertWithMessage("nothing on screen during the pause").that(shows(LumenMatrix.IDENTITY)).isTrue()
+        send(LumenService.ACTION_RESUME)
+        assertWithMessage("full filter after a pause").that(shows(tint)).isTrue()
+        assertWithMessage("still there").that(holds(tint)).isTrue()
+    }
+
+    private fun send(action: String) {
+        checkNotNull(service).withIntent(
+            Intent(app, LumenService::class.java).setAction(action).putExtra(LumenService.EXTRA_MINUTES, 15)
+        ).startCommand(0, 2)
+    }
+
+    private fun holds(matrix: LumenMatrix): Boolean {
+        val command = matrix.toSurfaceFlinger16()
+            .joinToString(" ", prefix = "service call SurfaceFlinger 1015 i32 1 ") { "i32 ${it.toRawBits()}" }
+        val until = System.currentTimeMillis() + 2_000
+        while (System.currentTimeMillis() < until) {
+            shadowOf(app.mainLooper).idleFor(Duration.ofMillis(20))
+            if (sent.lastOrNull { "SurfaceFlinger 1015" in it } != command) return false
+            Thread.sleep(20)
+        }
+        return true
     }
 }
