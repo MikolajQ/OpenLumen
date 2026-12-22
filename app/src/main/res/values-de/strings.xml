@@ -9,6 +9,8 @@
 
     <string name="home_filter_off">Filter ist aus</string>
     <string name="home_filter_on">Filter ist an</string>
+    <string name="home_preset_shown_day">%1$s für den Tag</string>
+    <string name="home_preset_shown_bedtime">%1$s zur Schlafenszeit</string>
     <string name="home_toggle">Filter umschalten</string>
     <string name="home_intensity">Intensität</string>
     <string name="home_dim">Unter Minimum abdunkeln</string>
@@ -21,6 +23,18 @@
     <string name="home_percent_state">%1$d Prozent</string>
     <string name="home_contrast_value">%1$.2f×</string>
     <string name="home_contrast_state">%1$.2f-fach</string>
+    <string name="home_levels_title">Tonwerte</string>
+    <string name="home_levels_subtitle">Der Schwarzpunkt legt fest, welches Grau als Schwarz erscheint. Der Weißpunkt legt fest, welches Grau als volles Weiß erscheint. Wird nach dem Kontrast angewendet.</string>
+    <string name="home_levels_reset">Zurücksetzen</string>
+    <string name="home_levels_reset_done">Tonwerte zurückgesetzt</string>
+    <string name="home_levels_unsupported">Der aktive Treiber kann Schwarz- und Weißpunkt nicht verschieben, deshalb haben die Tonwerte keine Wirkung. SurfaceFlinger kann sie darstellen.</string>
+    <string name="home_black_point">Schwarzpunkt</string>
+    <string name="home_white_point">Weißpunkt</string>
+    <string name="home_black_point_decrease">Schwarzpunkt um ein Prozent senken</string>
+    <string name="home_black_point_increase">Schwarzpunkt um ein Prozent anheben</string>
+    <string name="home_white_point_decrease">Weißpunkt um ein Prozent senken</string>
+    <string name="home_white_point_increase">Weißpunkt um ein Prozent anheben</string>
+    <string name="home_levels_fine_hint" formatted="false">Feineinstellung: ±1%</string>
     <string name="home_blue_suppression">Blaukanal um %1$d%% reduziert</string>
     <string name="home_luminance_reduction">Wahrgenommene Helligkeit um %1$d%% reduziert</string>
     <string name="home_amoled_clamp_title">AMOLED Tiefschwarz</string>
@@ -59,6 +73,7 @@
     <string name="preset_name_salmon">Lachs</string>
     <string name="preset_name_sepia">Sepia</string>
     <string name="preset_name_gray">Graustufen</string>
+    <string name="preset_name_smart_dark">Smart-Dunkel</string>
     <string name="preset_name_deep">Tiefschlaf</string>
     <string name="preset_name_pwm">PWM Komfort</string>
     <string name="preset_name_protan">Protan</string>
@@ -74,10 +89,12 @@
     <string name="preset_detail_active">Aktiv</string>
     <string name="preset_detail_dim">Abdunklung: %1$d%%</string>
     <string name="preset_detail_cvd">Farbsehkorrektur</string>
+    <string name="preset_desc_smart_dark">Macht helle Seiten dunkel und behält die Farben</string>
     <string name="preset_detail_approximated">Dieser Treiber kann %1$s nicht umsetzen, daher wird die Voreinstellung angenähert. Für die volle Wirkung im Tab „Treiber“ einen anderen Treiber wählen.</string>
     <string name="preset_capability_color_matrix">Farbmischung zwischen Kanälen</string>
     <string name="preset_capability_dim">Abdunkeln unter das Display-Minimum</string>
     <string name="preset_capability_gamma">Gamma pro Kanal</string>
+    <string name="preset_capability_offset">Helligkeitsversatz pro Kanal</string>
     <string name="preset_capability_system_correction">die eigene Farbmischung von OpenLumen, für die die systemeigene Farbkorrektur einspringt</string>
     <string name="preset_capability_night_light_range">Wärme außerhalb des Nachtlicht-Bereichs von %1$d bis %2$d K (angezeigt werden %3$d K)</string>
     <string name="preset_capability_separator">, </string>
@@ -206,6 +223,10 @@
     <string name="app_saturation_picker_missing">Auf diesem Telefon gibt es keine App-Auswahl, die OpenLumen öffnen kann.</string>
     <string name="app_saturation_remove_named">%1$s wieder in voller Farbe zeigen</string>
     <string name="app_saturation_level_named">Farbe von %1$s</string>
+    <string name="driver_top_refresh_title">Höchste Bildwiederholrate halten</string>
+    <string name="driver_top_refresh_body">Bittet Android, den Bildschirm bei %1$d Hz zu halten, solange OpenLumen an ist. Das braucht mehr Akku. Energiesparmodus und die Einstellung des Telefons für flüssige Bewegungen haben weiter Vorrang, und eine App, die eine niedrigere Rate möchte, bekommt sie dann eventuell nicht.</string>
+    <string name="driver_top_refresh_single">Dieser Bildschirm hat nur eine Bildwiederholrate (%1$d Hz), es gibt also nichts Schnelleres zu halten.</string>
+    <string name="driver_top_refresh_needs_overlay">Dafür muss die Anzeige über anderen Apps erlaubt sein. OpenLumen fragt die Rate über ein winziges, unsichtbares Fenster an.</string>
     <string name="driver_copy_report">Bericht kopieren</string>
     <string name="driver_share_report">Bericht teilen</string>
     <string name="driver_report_subject">OpenLumen Treiberbericht</string>
@@ -460,11 +481,20 @@
     <string name="schedule_progressive_end_intensity">Stärke spät nachts: %1$d %%</string>
     <string name="schedule_progressive_end_intensity_name">Stärke spät nachts</string>
     <string name="schedule_day_filter_title">Filter außerhalb des Zeitplans</string>
-    <string name="schedule_day_filter_body">Statt auszuschalten, für den Rest des Tages eine leichtere Farbtemperatur halten. Innerhalb des Zeitplans übernimmt deine Voreinstellung.</string>
+    <string name="schedule_day_filter_body">Statt auszuschalten, für den Rest des Tages eine leichtere Farbtemperatur oder eine andere Voreinstellung halten. Innerhalb des Zeitplans übernimmt deine übliche Voreinstellung.</string>
     <string name="night_light_range_preset">Nachtlicht reicht hier nur von %1$d bis %2$d K, daher wird %3$s mit %4$d K angezeigt.</string>
     <string name="night_light_range_day">Nachtlicht reicht hier nur von %1$d bis %2$d K, daher wird der Filter außerhalb des Zeitplans mit %3$d K angezeigt.</string>
     <string name="schedule_day_filter_kelvin">Tagestemperatur: %1$d K</string>
     <string name="schedule_day_filter_kelvin_name">Tagestemperatur</string>
     <string name="schedule_day_filter_dim">Tagesabdunklung: %1$d %%</string>
     <string name="schedule_day_filter_dim_name">Tagesabdunklung</string>
+    <string name="schedule_day_filter_use_kelvin">Farbtemperatur</string>
+    <string name="schedule_day_filter_use_preset">Voreinstellung</string>
+    <string name="schedule_day_filter_preset_hint">Wähle eine Voreinstellung. Bis dahin bleibt die Farbtemperatur aktiv.</string>
+    <string name="schedule_bedtime_title">Voreinstellung zur Schlafenszeit</string>
+    <string name="schedule_bedtime_body">Später in der Nacht zu einer anderen Voreinstellung wechseln. Sie bleibt aktiv, bis der Zeitplan endet.</string>
+    <string name="schedule_bedtime_start">Beginnt um: %1$s</string>
+    <string name="schedule_bedtime_start_title">Schlafenszeit beginnt um</string>
+    <string name="schedule_bedtime_preset_hint">Wähle die Voreinstellung für die Schlafenszeit.</string>
+    <string name="schedule_bedtime_outside">Dein Zeitplan ist um %1$s nicht aktiv, daher wird die Voreinstellung zur Schlafenszeit nicht angezeigt.</string>
 </resources>

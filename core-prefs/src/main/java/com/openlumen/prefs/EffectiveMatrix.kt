@@ -4,8 +4,10 @@ import com.openlumen.engine.Kelvin
 import com.openlumen.engine.LumenMatrix
 import com.openlumen.engine.Presets
 import com.openlumen.engine.composeDim
+import com.openlumen.engine.safeLevels
 import com.openlumen.engine.withContrast
 import com.openlumen.engine.withGrayscale
+import com.openlumen.engine.withLevels
 
 /**
  * The [LumenMatrix] a [Preferences] snapshot resolves to.
@@ -38,6 +40,10 @@ fun Preferences.effectiveMatrix(): LumenMatrix {
         // Last, so the gray is taken from the source pixel and everything
         // above, tint, dim and contrast included, is applied to it.
         .let { if (grayscale) it.withGrayscale(1f) else it }
+        // The black and white points act on the finished picture (#34), so
+        // they come after contrast. The matrix applies them last wherever
+        // they are set; setting them here keeps the order easy to read.
+        .withLevels(blackPoint, whitePoint)
 }
 
 /**
@@ -50,8 +56,18 @@ fun Preferences.effectiveMatrix(): LumenMatrix {
  * carries over. So does grayscale: it answers the reader's colour sensitivity
  * rather than the preset, and the Grayscale tile stays lit through the day, so
  * a day filter in full colour under a lit tile told the user something false.
+ *
+ * With [ScheduleDto.dayPresetKey] set (#32) the day shows that preset instead,
+ * through the same path as the evening preset, so intensity, gamma, contrast
+ * and grayscale apply to it as they do at night. The day dim takes the place
+ * of the Home tab's dim, because the day card has its own. The progressive
+ * ramp never runs outside the window, so the preset path here needs no clock.
  */
 fun Preferences.dayMatrix(): LumenMatrix {
+    val dayDim = schedule.dayDim.takeIf { it.isFinite() }?.coerceIn(0f, ScheduleDto.DAY_DIM_MAX) ?: 0f
+    schedulePresetKeyOrNull(schedule.dayPresetKey)?.let { key ->
+        return copy(activePresetKey = key, dim = dayDim).effectiveMatrix()
+    }
     val rgb = Kelvin.toRgb(
         schedule.dayKelvin.coerceIn(ScheduleDto.DAY_KELVIN_MIN, ScheduleDto.DAY_KELVIN_MAX)
     )
@@ -59,9 +75,27 @@ fun Preferences.dayMatrix(): LumenMatrix {
         r = rgb.r,
         g = rgb.g,
         b = rgb.b,
-        dim = schedule.dayDim.takeIf { it.isFinite() }?.coerceIn(0f, ScheduleDto.DAY_DIM_MAX) ?: 0f,
+        dim = dayDim,
         amoledClamp = amoledBlackClamp
     ).let { if (grayscale) it.withGrayscale(1f) else it }
+}
+
+/**
+ * These preferences with the bedtime preset as the active one, or null when
+ * no usable bedtime preset is chosen (#32). Everything else, the progressive
+ * ramp included, carries over: bedtime is the same evening, later.
+ */
+fun Preferences.bedtimePreferences(): Preferences? =
+    schedulePresetKeyOrNull(schedule.bedtimePresetKey)?.let { copy(activePresetKey = it) }
+
+/**
+ * [key] when a schedule phase can show it, otherwise null: a catalogue preset
+ * or the custom RGB state. Off is left out, because a day or bedtime "preset"
+ * of Off is the filter switching off, which the schedule already says.
+ */
+fun schedulePresetKeyOrNull(key: String?): String? = key?.takeIf {
+    it != Preferences.OFF_PRESET_KEY &&
+        (it == Preferences.CUSTOM_PRESET_KEY || Presets.byKey(it) != null)
 }
 
 /**
@@ -122,10 +156,15 @@ fun MatrixDto.toMatrix(amoledClamp: Boolean = false): LumenMatrix = LumenMatrix(
     matrixBr = matrixBr,
     matrixBg = matrixBg,
     matrixBb = matrixBb,
+    matrixOffsetR = matrixOffsetR,
+    matrixOffsetG = matrixOffsetG,
+    matrixOffsetB = matrixOffsetB,
     daltonizer = com.openlumen.engine.Daltonizer.entries
         .firstOrNull { it.name == daltonizer }
         ?: com.openlumen.engine.Daltonizer.NONE,
-    desaturation = if (desaturation.isFinite()) desaturation.coerceIn(0f, 1f) else 0f
+    desaturation = if (desaturation.isFinite()) desaturation.coerceIn(0f, 1f) else 0f,
+    blackPoint = safeLevels(blackPoint, whitePoint).first,
+    whitePoint = safeLevels(blackPoint, whitePoint).second
 )
 
 /** The inverse of [toMatrix]. */
@@ -150,6 +189,11 @@ fun LumenMatrix.toDto(): MatrixDto = MatrixDto(
     matrixBr = matrixBr,
     matrixBg = matrixBg,
     matrixBb = matrixBb,
+    matrixOffsetR = matrixOffsetR,
+    matrixOffsetG = matrixOffsetG,
+    matrixOffsetB = matrixOffsetB,
     daltonizer = daltonizer.takeIf { it != com.openlumen.engine.Daltonizer.NONE }?.name,
-    desaturation = desaturation
+    desaturation = desaturation,
+    blackPoint = blackPoint,
+    whitePoint = whitePoint
 )

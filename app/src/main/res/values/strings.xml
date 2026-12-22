@@ -10,6 +10,8 @@
 
     <string name="home_filter_off">Filter is off</string>
     <string name="home_filter_on">Filter is on</string>
+    <string name="home_preset_shown_day">%1$s for the day</string>
+    <string name="home_preset_shown_bedtime">%1$s for bedtime</string>
     <string name="home_toggle">Toggle filter</string>
     <string name="home_intensity">Intensity</string>
     <string name="home_dim">Dim below minimum</string>
@@ -22,6 +24,18 @@
     <string name="home_percent_state">%1$d percent</string>
     <string name="home_contrast_value">%1$.2f×</string>
     <string name="home_contrast_state">%1$.2f times</string>
+    <string name="home_levels_title">Levels</string>
+    <string name="home_levels_subtitle">Black point sets which gray shows as black. White point sets which gray shows as full white. Applied after contrast.</string>
+    <string name="home_levels_reset">Reset</string>
+    <string name="home_levels_reset_done">Levels reset</string>
+    <string name="home_levels_unsupported">The driver in use can\'t move the black or white point, so levels have no effect. SurfaceFlinger can show them.</string>
+    <string name="home_black_point">Black point</string>
+    <string name="home_white_point">White point</string>
+    <string name="home_black_point_decrease">Lower the black point by one percent</string>
+    <string name="home_black_point_increase">Raise the black point by one percent</string>
+    <string name="home_white_point_decrease">Lower the white point by one percent</string>
+    <string name="home_white_point_increase">Raise the white point by one percent</string>
+    <string name="home_levels_fine_hint" formatted="false">Fine adjust: ±1%</string>
     <string name="home_blue_suppression">Blue channel reduced by %1$d%%</string>
     <string name="home_luminance_reduction">Perceived brightness reduced by %1$d%%</string>
     <string name="home_amoled_clamp_title">AMOLED true-black</string>
@@ -60,6 +74,7 @@
     <string name="preset_name_salmon">Salmon</string>
     <string name="preset_name_sepia">Sepia</string>
     <string name="preset_name_gray">Grayscale</string>
+    <string name="preset_name_smart_dark">Smart Dark</string>
     <string name="preset_name_deep">Deep Sleep</string>
     <string name="preset_name_pwm">PWM Comfort</string>
     <string name="preset_name_protan">Protan</string>
@@ -75,10 +90,12 @@
     <string name="preset_detail_active">Active</string>
     <string name="preset_detail_dim">Dim: %1$d%%</string>
     <string name="preset_detail_cvd">Color vision adjustment</string>
+    <string name="preset_desc_smart_dark">Turns light pages dark and keeps colors</string>
     <string name="preset_detail_approximated">This driver cannot reproduce %1$s, so the preset is approximated. Pin a different driver on the Driver tab for the full effect.</string>
     <string name="preset_capability_color_matrix">colour mixing between channels</string>
     <string name="preset_capability_dim">dimming below the panel minimum</string>
     <string name="preset_capability_gamma">per-channel gamma</string>
+    <string name="preset_capability_offset">a brightness offset on each channel</string>
     <string name="preset_capability_system_correction">OpenLumen\'s own colour mixing, which the system\'s built-in correction stands in for</string>
     <string name="preset_capability_night_light_range">warmth outside Night Light\'s %1$d to %2$d K range (it shows at %3$d K)</string>
     <string name="preset_capability_separator">, </string>
@@ -235,6 +252,12 @@
     <string name="app_saturation_picker_missing">This phone has no app picker OpenLumen can open.</string>
     <string name="app_saturation_remove_named">Give %1$s its full color back</string>
     <string name="app_saturation_level_named">%1$s color</string>
+    <!-- #19: keep the screen at its fastest refresh rate. Hz is a unit and
+         stays as is. -->
+    <string name="driver_top_refresh_title">Keep the fastest refresh rate</string>
+    <string name="driver_top_refresh_body">Asks Android to keep the screen at %1$d Hz while OpenLumen is on, which uses more battery. Battery saver and your phone\'s own smooth display setting still come first, and an app that wants a slower rate may not get it.</string>
+    <string name="driver_top_refresh_single">This screen has one refresh rate (%1$d Hz), so there\'s nothing faster to keep.</string>
+    <string name="driver_top_refresh_needs_overlay">This needs display over other apps. OpenLumen asks for the rate through a tiny window you can\'t see.</string>
     <string name="driver_copy_report">Copy report</string>
     <string name="driver_share_report">Share report</string>
     <string name="driver_report_subject">OpenLumen driver report</string>
@@ -473,11 +496,20 @@
     <string name="schedule_progressive_end_intensity">Late-night strength: %1$d%%</string>
     <string name="schedule_progressive_end_intensity_name">Late-night strength</string>
     <string name="schedule_day_filter_title">Filter outside the schedule</string>
-    <string name="schedule_day_filter_body">Instead of switching off, keep a lighter color temperature for the rest of the day. Your preset takes over inside the schedule.</string>
+    <string name="schedule_day_filter_body">Instead of switching off, keep a lighter color temperature or a different preset for the rest of the day. Your usual preset takes over inside the schedule.</string>
     <string name="night_light_range_preset">Night Light here only goes from %1$d to %2$d K, so %3$s shows at %4$d K.</string>
     <string name="night_light_range_day">Night Light here only goes from %1$d to %2$d K, so the filter outside the schedule shows at %3$d K.</string>
     <string name="schedule_day_filter_kelvin">Day temperature: %1$d K</string>
     <string name="schedule_day_filter_kelvin_name">Day temperature</string>
     <string name="schedule_day_filter_dim">Day dim: %1$d%%</string>
     <string name="schedule_day_filter_dim_name">Day dim</string>
+    <string name="schedule_day_filter_use_kelvin">Color temperature</string>
+    <string name="schedule_day_filter_use_preset">Preset</string>
+    <string name="schedule_day_filter_preset_hint">Pick a preset. The color temperature stays on until you do.</string>
+    <string name="schedule_bedtime_title">Bedtime preset</string>
+    <string name="schedule_bedtime_body">Later in the night, switch to a different preset. It stays on until the schedule ends.</string>
+    <string name="schedule_bedtime_start">Starts at: %1$s</string>
+    <string name="schedule_bedtime_start_title">Bedtime starts at</string>
+    <string name="schedule_bedtime_preset_hint">Pick the preset to show at bedtime.</string>
+    <string name="schedule_bedtime_outside">Your schedule isn\'t on at %1$s, so the bedtime preset won\'t show.</string>
 </resources>

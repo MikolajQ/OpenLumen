@@ -1,6 +1,6 @@
 # OpenLumen
 
-[![Version](https://img.shields.io/badge/version-0.8.0-cba6f7?style=flat-square)](https://github.com/SysAdminDoc/OpenLumen/releases) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0--or--later-a6e3a1?style=flat-square)](LICENSE) [![Platform: Android](https://img.shields.io/badge/platform-Android%208.0%2B-89b4fa?style=flat-square)](#requirements) [![Min SDK](https://img.shields.io/badge/minSdk-26-f9e2af?style=flat-square)](app/build.gradle.kts) [![No INTERNET](https://img.shields.io/badge/INTERNET-not%20requested-94e2d5?style=flat-square)](#privacy)
+[![Version](https://img.shields.io/badge/version-0.9.0-cba6f7?style=flat-square)](https://github.com/SysAdminDoc/OpenLumen/releases) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0--or--later-a6e3a1?style=flat-square)](LICENSE) [![Platform: Android](https://img.shields.io/badge/platform-Android%208.0%2B-89b4fa?style=flat-square)](#requirements) [![Min SDK](https://img.shields.io/badge/minSdk-26-f9e2af?style=flat-square)](app/build.gradle.kts) [![No INTERNET](https://img.shields.io/badge/INTERNET-not%20requested-94e2d5?style=flat-square)](#privacy)
 
 <p align="center">
   <a href="https://ko-fi.com/X8K126YVER">
@@ -102,17 +102,19 @@ Releases through 0.7.1 shipped a `ColorDisplayManager` driver here that couldn't
 
 The app falls back gracefully. Auto prefers the best available root path (`SurfaceFlinger`, then `KCAL`), and non-root devices use Overlay by default. If you want a specific driver such as `SecureSettings`, Settings → Driver lets you pin one. If that pinned driver later probes as unavailable, OpenLumen resets to Auto instead of leaving the filter enabled with no visible effect.
 
-## Features (v0.8.0)
+## Features (v0.9.0)
 
 **Color**
 
-- Named presets: Night · Amber · Red · Salmon · Sepia · Grayscale · Deep Sleep · PWM Comfort · Protan · Deutan · Tritan
+- Named presets: Night · Amber · Red · Salmon · Sepia · Grayscale · Smart Dark · Deep Sleep · PWM Comfort · Protan · Deutan · Tritan
+- Smart Dark turns light pages dark and keeps their colors. White goes black, mid gray stays put, and red is still red. It needs SurfaceFlinger, and the Presets tab says so on any other driver.
 - Software dimming on every driver, and below the panel minimum on the root drivers and the system Extra Dim, for holding hardware brightness high and darkening in software instead ([what is and is not established](docs/health-evidence.md))
 - Custom R/G/B picker on Home with live color preview
 - Kelvin color-temperature slider (1000 to 10 000 K) with Tanner Helland conversion
 - Per-channel gamma sliders (γR / γG / γB, range 0.5 to 2.5)
 - Intensity slider (0 to 100% lerp toward identity) and dim slider (0 to 95%)
 - Contrast multiplier (0.5 to 2.0×)
+- Levels: a black point (0 to 50%) and a white point (down to 1%), applied after contrast. With the white point at 2%, a pixel at 1% gray shows at half brightness. SurfaceFlinger only, since no other driver can shift or stretch the picture, and the Home tab says so when another driver is in use.
 - AMOLED true-black clamp (opt-in, snaps very dim subpixels to fully off)
 - Grayscale under any preset, so a tint stays on a gray screen (SurfaceFlinger and System Night Light drivers)
 - Blue-channel reduction indicator (a physical measurement, not a sleep claim)
@@ -131,7 +133,8 @@ The app falls back gracefully. Auto prefers the best available root path (`Surfa
 - Live lux readout + "calibrate: use current reading" button
 - Smooth fade-in / fade-out transitions (Instant / 30 s / 1 min / 3 min / 5 min / 15 min / 30 min), or a custom length of any whole number of minutes up to 30
 - Optional progressive intensity: start at the preset's strength and reach a deeper one by a time you set, stepped by the schedule's own alarm
-- Optional day filter for the hours outside the schedule, with its own colour temperature (2500 to 6500 K) and dim. The screen fades to your preset when the window opens and back when it closes
+- Optional day filter for the hours outside the schedule, with its own colour temperature (2500 to 6500 K) or one of your presets, and its own dim. The screen fades to your preset when the window opens and back when it closes
+- Optional bedtime preset for fixed-time and solar schedules. From the time you pick (11 PM by default) a second preset takes over until the schedule ends, and the Schedule page tells you when that time falls outside your window
 - Schedule timezone hint so fixed-time windows are unambiguous after travel
 
 **Command surfaces**
@@ -307,7 +310,7 @@ Planned work is tracked in a file that lives only on the maintainer's machine, s
 
 The design sketches for candidates that were considered and set aside are here to read, in [docs/deferred-candidates.md](docs/deferred-candidates.md) and [docs/overlay-and-per-app-design.md](docs/overlay-and-per-app-design.md). Each one says whether it's waiting on something or was ruled out.
 
-After 0.8.0 the work worth naming is:
+After 0.9.0 the work worth naming is:
 
 - A Shizuku-backed privileged path, which would reach per-app colour without root and without the accessibility service this app refuses to ship. Shizuku already runs the one-time grant, and on Android 16 its adb-level server can set a saturation level for a single app.
 - Real hardware beyond two Samsung phones. The root drivers and the system Night Light tint have no confirmed row yet in [docs/device-matrix.md](docs/device-matrix.md), and the Driver tab's Share report produces exactly what that file wants.

@@ -79,8 +79,14 @@ import com.openlumen.ui.components.SystemColorConflictCard
 import com.openlumen.ui.components.expectedEngineKind
 import com.openlumen.ui.components.nightLightClampFor
 import com.openlumen.engine.DriverProbe
+import com.openlumen.engine.EngineCapability
+import com.openlumen.ui.components.LevelsControls
 import com.openlumen.prefs.Preferences
+import com.openlumen.prefs.ScheduleModeDto
 import com.openlumen.prefs.effectiveMatrix
+import com.openlumen.service.ShownPresetSource
+import com.openlumen.service.shownPreset
+import com.openlumen.service.bedtimeTarget
 import com.openlumen.service.dayFilterTarget
 import com.openlumen.service.driverTargets
 import com.openlumen.ui.components.labeledSliderSemantics
@@ -91,6 +97,10 @@ import com.openlumen.viewmodel.OpenLumenViewModel
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -99,6 +109,33 @@ import kotlin.math.roundToInt
  * low-dim region where pulse-width-modulation flicker is most visible.
  */
 private const val DIM_FINE_STEP: Float = 0.005f
+
+/** A preset's display name, with the user's rename when there is one. */
+@Composable
+private fun labelFor(prefs: Preferences, key: String): String = presetLabel(
+    key = key,
+    fallback = Presets.byKey(key)?.displayName ?: key,
+    override = prefs.presetNameOverrides[key]
+)
+
+/**
+ * The wall clock, re-read at each minute mark while [ticking]. Schedule
+ * boundaries fall on whole minutes, so the header's day or bedtime label
+ * changes on time without a faster timer.
+ */
+@Composable
+private fun rememberMinuteClock(ticking: Boolean): ZonedDateTime {
+    var now by remember { mutableStateOf(ZonedDateTime.now()) }
+    LaunchedEffect(ticking) {
+        now = ZonedDateTime.now()
+        while (ticking) {
+            val nextMinute = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
+            delay(Duration.between(ZonedDateTime.now(), nextMinute).toMillis().coerceAtLeast(0L) + 50L)
+            now = ZonedDateTime.now()
+        }
+    }
+    return now
+}
 
 @Composable
 fun HomeScreen(
@@ -116,12 +153,20 @@ fun HomeScreen(
         return
     }
 
-    val preset = Presets.byKey(prefs.activePresetKey)
-    val activePresetLabel = presetLabel(
-        key = prefs.activePresetKey,
-        fallback = preset?.displayName ?: prefs.activePresetKey,
-        override = prefs.presetNameOverrides[prefs.activePresetKey]
-    )
+    val activePresetLabel = labelFor(prefs, prefs.activePresetKey)
+    // #32: a fixed or solar schedule can show its day or bedtime preset in
+    // place of the user's own, so the header names whichever one is on screen.
+    val scheduleSwapsPresets = prefs.enabled &&
+        (prefs.schedule.mode == ScheduleModeDto.FixedTime || prefs.schedule.mode == ScheduleModeDto.Solar)
+    val scheduleClock = rememberMinuteClock(ticking = scheduleSwapsPresets)
+    val shown = if (scheduleSwapsPresets) shownPreset(prefs, scheduleClock) else null
+    val headerPresetLabel = when (shown?.source) {
+        ShownPresetSource.DAY ->
+            stringResource(R.string.home_preset_shown_day, labelFor(prefs, shown.key))
+        ShownPresetSource.BEDTIME ->
+            stringResource(R.string.home_preset_shown_bedtime, labelFor(prefs, shown.key))
+        ShownPresetSource.OWN, null -> activePresetLabel
+    }
 
     val context = LocalContext.current
     val notifPromptPrefs = remember {
@@ -357,7 +402,7 @@ fun HomeScreen(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = activePresetLabel,
+                        text = headerPresetLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -558,23 +603,44 @@ fun HomeScreen(
                     colors = lumenSliderColors()
                 )
 
+                // Black and white points (#34), the stage after contrast. Only
+                // a driver that can add an offset shows them, so the note is
+                // driven by what the driver that will run can do, the same
+                // question the Presets detail asks.
+                Spacer(Modifier.height(8.dp))
+                LevelsControls(
+                    blackPoint = prefs.blackPoint,
+                    whitePoint = prefs.whitePoint,
+                    offsetSupported = DriverProbe.activeCapabilities(
+                        probes = probes,
+                        pinned = prefs.engine.toEngineKind(),
+                        forcePinned = prefs.forcePinnedEngine,
+                        targets = driverTargets(prefs)
+                    )?.let { EngineCapability.OFFSET in it },
+                    onLevelsChange = { black, white -> vm.setLevels(black, white) }
+                )
+
                 Spacer(Modifier.height(8.dp))
                 // Blue-channel suppression indicator (C61). Physical measurement
                 // of the output; not a health metric — see
                 // `docs/health-evidence.md`.
-                val blueSuppressionPct = (MatrixPreview.blueSuppression(prefs) * 100f).toInt()
-                Text(
-                    stringResource(R.string.home_blue_suppression, blueSuppressionPct),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val luminanceReductionPct =
-                    (MatrixPreview.perceivedLuminanceReduction(prefs) * 100f).toInt()
-                Text(
-                    stringResource(R.string.home_luminance_reduction, luminanceReductionPct),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // Both lines measure white, which Smart Dark turns black while
+                // keeping blue, so they'd misdescribe it (#34).
+                if (MatrixPreview.readoutsApply(prefs)) {
+                    val blueSuppressionPct = (MatrixPreview.blueSuppression(prefs) * 100f).toInt()
+                    Text(
+                        stringResource(R.string.home_blue_suppression, blueSuppressionPct),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val luminanceReductionPct =
+                        (MatrixPreview.perceivedLuminanceReduction(prefs) * 100f).toInt()
+                    Text(
+                        stringResource(R.string.home_luminance_reduction, luminanceReductionPct),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 Spacer(Modifier.height(8.dp))
                 // The whole row is the switch, as on the Night card, so
@@ -786,8 +852,8 @@ private fun Context.findActivity(): Activity? = when (this) {
 /**
  * C364. When the System Night Light driver runs anyway (pinned, or Auto with
  * no overlay permission to fall back on), the system clamps every temperature
- * to its own range. This names the warmth it will actually show for the preset
- * and the day filter; with nothing clamped it draws nothing.
+ * to its own range. This names the warmth it will actually show for the preset,
+ * the bedtime preset and the day filter; with nothing clamped it draws nothing.
  */
 @Composable
 private fun NightLightRangeCard(
@@ -796,8 +862,10 @@ private fun NightLightRangeCard(
     presetLabel: String
 ) {
     val preset = nightLightClampFor(prefs, probes, prefs.effectiveMatrix())
+    val bedtime = bedtimeTarget(prefs)?.let { nightLightClampFor(prefs, probes, it) }
     val day = dayFilterTarget(prefs)?.let { nightLightClampFor(prefs, probes, it) }
-    if (preset == null && day == null) return
+    if (preset == null && bedtime == null && day == null) return
+    val bedtimeLabel = labelFor(prefs, prefs.schedule.bedtimePresetKey.orEmpty())
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -814,6 +882,18 @@ private fun NightLightRangeCard(
                         it.range.first,
                         it.range.last,
                         presetLabel,
+                        it.shownKelvin
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            bedtime?.let {
+                Text(
+                    stringResource(
+                        R.string.night_light_range_preset,
+                        it.range.first,
+                        it.range.last,
+                        bedtimeLabel,
                         it.shownKelvin
                     ),
                     style = MaterialTheme.typography.bodyMedium

@@ -25,7 +25,9 @@ data class ProfileSnapshot(
     val transitionDurationMs: Long,
     val contrast: Float = 1.0f,
     val amoledBlackClamp: Boolean = false,
-    val grayscale: Boolean = false
+    val grayscale: Boolean = false,
+    val blackPoint: Float = 0f,
+    val whitePoint: Float = 1f
 )
 
 @Serializable
@@ -82,6 +84,14 @@ data class MatrixDto(
     val matrixBg: Float = 0f,
     val matrixBb: Float = 1f,
     /**
+     * [com.openlumen.engine.LumenMatrix.matrixOffsetR] and its two siblings.
+     * The direct-boot mirror needs them: Smart Dark without its offset would
+     * restore as a black screen.
+     */
+    val matrixOffsetR: Float = 0f,
+    val matrixOffsetG: Float = 0f,
+    val matrixOffsetB: Float = 0f,
+    /**
      * Name of the system colour-correction mode the matrix names, or null for
      * none. Carried as a string rather than the engine enum because core-prefs
      * does not depend on core-engine, and so that a mode written by a newer
@@ -89,7 +99,10 @@ data class MatrixDto(
      */
     val daltonizer: String? = null,
     /** [com.openlumen.engine.LumenMatrix.desaturation]; zero for every stored preset. */
-    val desaturation: Float = 0f
+    val desaturation: Float = 0f,
+    /** [com.openlumen.engine.LumenMatrix.blackPoint], so the direct-boot mirror keeps levels. */
+    val blackPoint: Float = 0f,
+    val whitePoint: Float = 1f
 )
 
 @Serializable
@@ -149,7 +162,25 @@ data class ScheduleDto(
      */
     val dayFilter: Boolean = false,
     val dayKelvin: Int = DEFAULT_DAY_KELVIN,
-    val dayDim: Float = 0f
+    val dayDim: Float = 0f,
+
+    /**
+     * A preset for the day filter instead of [dayKelvin] (#32). Null keeps
+     * the plain colour temperature. A key that no longer names a preset reads
+     * as null, so the day falls back to the temperature rather than to nothing.
+     */
+    val dayPresetKey: String? = null,
+
+    /**
+     * Switch to [bedtimePresetKey] from [bedtimeHour]:[bedtimeMinute] until
+     * the schedule window closes (#32). Only the fixed and solar schedules
+     * have a window it can sit inside, and a time outside the window never
+     * shows. Additive with defaults, so an existing schedule decodes unchanged.
+     */
+    val bedtimeFilter: Boolean = false,
+    val bedtimeHour: Int = 23,
+    val bedtimeMinute: Int = 0,
+    val bedtimePresetKey: String? = null
 ) {
     companion object {
         const val DEFAULT_DAY_KELVIN = 4000
@@ -241,6 +272,17 @@ data class Preferences(
      */
     val grayscale: Boolean = false,
     /**
+     * Black and white points (#34), the last stage after contrast and
+     * everything else. Input at or under [blackPoint] shows as black, input
+     * at or over [whitePoint] as white, and the range between is stretched
+     * across the screen. Kept to 0..0.5 and black + 0.01..1 by
+     * [com.openlumen.engine.safeLevels] on every read and write. Only the
+     * SurfaceFlinger driver can show it; the others leave it out and the
+     * Home screen says so.
+     */
+    val blackPoint: Float = 0f,
+    val whitePoint: Float = 1f,
+    /**
      * Previous named-preset key, tracked across user-driven preset changes so
      * the "Undo last preset change" action and the in-app
      * [PresetCycle.restorePrevious] can flip back to it. Custom matrices are
@@ -313,7 +355,19 @@ data class Preferences(
      * Shizuku that applies them belong to this phone, so an export leaves the
      * map out and an import keeps the one already here.
      */
-    val appSaturation: Map<String, Int> = emptyMap()
+    val appSaturation: Map<String, Int> = emptyMap(),
+    /**
+     * Ask Android to keep the screen at its fastest refresh rate while the
+     * filter is on (issue #19). The service holds a one-pixel, fully
+     * transparent overlay window whose preferred display mode is the fastest
+     * one at the current resolution.
+     *
+     * Device-local like [appSaturation]: the rate belongs to this phone's
+     * screen and the cost lands on this phone's battery, so an export leaves
+     * it off and an import keeps the value already here. Blobs saved before
+     * the field existed decode as off.
+     */
+    val keepTopRefreshRate: Boolean = false
 ) {
     companion object {
         /**

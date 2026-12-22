@@ -32,7 +32,7 @@ Everything else is a view:
 - The tile subscribes to `prefs.flow` on every `onStartListening()`.
 - The boot receiver writes `enabled=true` and lets the service flow do the rest.
 
-Direct Boot is the only intentional mirror. `DirectBootMirror` writes a small device-protected `DirectBootStateStore` snapshot containing the last active tint matrix, selected engine, and enabled/active flags. `LockedBootReceiver` uses that mirror before first unlock and does not read the full preferences blob until credential-protected storage is available.
+Direct Boot is the only intentional mirror. `DirectBootMirror` writes a small device-protected `DirectBootStateStore` snapshot containing the last active tint matrix, selected engine, enabled/active flags, and the schedule's next flips (two for a fixed schedule, three when it has a bedtime, one for a solar schedule), each with its time and matrix. `LockedBootReceiver` uses that mirror before first unlock and does not read the full preferences blob until credential-protected storage is available.
 
 Writers all go through `prefs.update { current -> next }` so concurrent toggles (UI + tile + boot) never race on read-modify-write.
 
@@ -115,7 +115,9 @@ Two pure functions are the public surface:
 - `isActive(mode, now, zone): Boolean` answers whether the filter is supposed to be on right now.
 - `nextTransition(mode, now, zone): ZonedDateTime?` says when the next state flip is. It returns `null` for `AlwaysOn` / `AlwaysOff` / degenerate fixed windows.
 
-`LumenService` uses `isActive` for the current apply decision. `ScheduleAlarmOrchestrator` uses `nextTransition` to set the next `AlarmManager` alarm.
+`LumenService` uses `isActive` for the current apply decision. `ScheduleAlarmOrchestrator` sets the next `AlarmManager` alarm from `nextScheduleWake()` in `app/.../service/ScheduleDecision.kt`, which is the earliest of `nextTransition`, the next progressive intensity step and the next bedtime start. Clock and time zone changes re-run it, so a bedtime alarm moves with the window edges.
+
+`filterPhase()` in the same file turns that decision into one of four phases. `OFF` and `NIGHT` are the plain off and on states. `DAY` is the optional day filter outside the window, drawn either from a colour temperature or from a preset (`ScheduleDto.dayPresetKey`) through the normal preset pipeline, with the day dim in place of the main dim. `BEDTIME` swaps in `bedtimePresetKey` from `bedtimeHour:bedtimeMinute` on the phone's clock until the window closes. It only applies to `FixedTime` and `Solar`, and only when that time falls inside the window that's open, so a bedtime set outside the window never shows. A preset key that no longer resolves is dropped to `null` when preferences are read, and the phase falls back to Kelvin or `NIGHT`.
 
 ## Persistence
 
@@ -154,3 +156,4 @@ The store always runs values through `sanitize()` on read **and** write so NaN /
 - **Overlay window token.** `TYPE_APPLICATION_OVERLAY` needs a Service or Activity context, and an `Application` context throws. `EngineController` calls `overlay.installView(serviceContext, …)` before the first apply.
 - **Android 14 `specialUse` FGS property.** The manifest must declare `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` or `startForeground()` with `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` throws.
 - **Android 12+ overlay alpha cap.** With `FLAG_NOT_TOUCHABLE`, overlay alpha is capped at ~0.8 (≤204 in 8-bit ARGB). Hard dim past that needs a root driver.
+- **The refresh rate hold is a second overlay window.** `RefreshRateHold` (issue #19) keeps one 1x1 `TYPE_APPLICATION_OVERLAY` window, titled `OpenLumenRefreshRate`, whose `preferredDisplayModeId` names the fastest mode at the current resolution. Android adds up the opacity of every untouchable overlay from one app before it decides whether touches pass, so this window's alpha stays at 0. Raise it and the overlay driver's tint plus this pixel can cross the 0.8 cap. The window only votes. Battery saver, the user's peak rate setting and thermal limits outrank it, and because overlays sit above apps, its vote beats an app's own request while it's up.

@@ -23,6 +23,7 @@ import com.openlumen.prefs.PresetSortOrder
 import com.openlumen.prefs.ScheduleModeDto
 import com.openlumen.prefs.touchPreset
 import com.openlumen.prefs.withFilterEnabled
+import com.openlumen.prefs.withLevels
 import com.openlumen.schedule.LightSensorAdapter
 import com.openlumen.schedule.isValidSolarLocation
 import com.openlumen.service.EngineController
@@ -271,6 +272,10 @@ class OpenLumenViewModel @Inject constructor(
         }
     }
 
+    override fun setLevels(blackPoint: Float, whitePoint: Float) = viewModelScope.launch {
+        prefs.update { it.withLevels(blackPoint, whitePoint) }
+    }
+
     override fun setCustomRgb(r: Float, g: Float, b: Float) = viewModelScope.launch {
         prefs.update {
             it.copy(
@@ -333,6 +338,15 @@ class OpenLumenViewModel @Inject constructor(
     override fun setDayFilter(enabled: Boolean, kelvin: Int, dim: Float) = viewModelScope.launch {
         prefs.update { it.withDayFilter(enabled, kelvin, dim) }
     }
+
+    override fun setDayPreset(key: String?) = viewModelScope.launch {
+        prefs.update { it.withDayPreset(key) }
+    }
+
+    override fun setBedtime(enabled: Boolean, hour: Int, minute: Int, presetKey: String?) =
+        viewModelScope.launch {
+            prefs.update { it.withBedtime(enabled, hour, minute, presetKey) }
+        }
 
     override fun setScheduleOffsets(sunsetMin: Int, sunriseMin: Int) = viewModelScope.launch {
         prefs.update {
@@ -564,6 +578,21 @@ class OpenLumenViewModel @Inject constructor(
                 }
             }
         }
+
+    // #19: read on the main thread when the Driver tab comes to the front,
+    // since leaving for Settings is how both the permission and the screen's
+    // rates change. Read once up front too, so the card is composed with the
+    // rest of the tab instead of appearing a frame later and shifting it.
+    private val _refreshRate = MutableStateFlow(RefreshRateUiState.read(getApplication()))
+    override val refreshRate: StateFlow<RefreshRateUiState> = _refreshRate.asStateFlow()
+
+    override fun readRefreshRate() {
+        _refreshRate.value = RefreshRateUiState.read(getApplication())
+    }
+
+    override fun setKeepTopRefreshRate(keep: Boolean) = viewModelScope.launch {
+        prefs.update { it.copy(keepTopRefreshRate = keep) }
+    }
 
     private val _exportResult = MutableStateFlow<String?>(null)
     override val exportResult: StateFlow<String?> = _exportResult.asStateFlow()

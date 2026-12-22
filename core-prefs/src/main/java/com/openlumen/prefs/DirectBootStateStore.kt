@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
+import com.openlumen.engine.safeLevels
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
@@ -18,12 +19,56 @@ data class DirectBootState(
     val active: Boolean = false,
     val engine: EngineKindDto = EngineKindDto.Auto,
     val matrix: MatrixDto = MatrixDto(),
-    val amoledBlackClamp: Boolean = false
+    val amoledBlackClamp: Boolean = false,
+    /**
+     * The schedule's next flips, soonest first, each with what the screen
+     * carries from that moment on. Before the first unlock the schedule
+     * itself cannot be read (it sits in credential-protected storage with the
+     * location), so without these a reboot at 07:26 restored the night preset
+     * and held it past a 07:34 sunrise until the user unlocked at 08:20.
+     */
+    val upcoming: List<DirectBootStep> = emptyList()
 ) {
+    /**
+     * This state as it stands at [nowMs]: the last step that has already
+     * begun replaces [active] and [matrix], and only the steps still ahead
+     * stay in [upcoming].
+     */
+    fun at(nowMs: Long): DirectBootState {
+        val begun = upcoming.lastOrNull { it.atEpochMs <= nowMs } ?: return this
+        return copy(
+            active = begun.active,
+            matrix = begun.matrix,
+            amoledBlackClamp = begun.amoledBlackClamp,
+            upcoming = upcoming.filter { it.atEpochMs > nowMs }
+        )
+    }
+
+    /** Whether anything here, now or later, puts a tint on screen. */
+    val tintsAtSomePoint: Boolean
+        get() = enabled && (active || upcoming.any { it.active })
+
     companion object {
         const val CURRENT_SCHEMA_VERSION: Int = 1
+
+        /**
+         * Three flips cover a day of a windowed schedule with a bedtime
+         * (evening, bedtime and morning), so a phone left locked after a
+         * reboot still follows it until the next morning. A schedule without
+         * a bedtime needs two of them.
+         */
+        const val MAX_UPCOMING_STEPS: Int = 3
     }
 }
+
+/** One schedule flip mirrored for Locked Boot: from [atEpochMs] on, this. */
+@Serializable
+data class DirectBootStep(
+    val atEpochMs: Long,
+    val active: Boolean,
+    val matrix: MatrixDto = MatrixDto(),
+    val amoledBlackClamp: Boolean = false
+)
 
 /**
  * Device-protected mirror of the minimum state needed to restore the active tint
@@ -56,7 +101,8 @@ class DirectBootStateStore(context: Context) {
         active: Boolean,
         engine: EngineKindDto,
         matrix: MatrixDto,
-        amoledBlackClamp: Boolean
+        amoledBlackClamp: Boolean,
+        upcoming: List<DirectBootStep> = emptyList()
     ) {
         update {
             DirectBootState(
@@ -64,7 +110,8 @@ class DirectBootStateStore(context: Context) {
                 active = active,
                 engine = engine,
                 matrix = matrix,
-                amoledBlackClamp = amoledBlackClamp
+                amoledBlackClamp = amoledBlackClamp,
+                upcoming = upcoming
             )
         }
     }
@@ -102,7 +149,14 @@ internal const val MAX_DIRECT_BOOT_BYTES: Int = 16 * 1024
 internal fun sanitizeDirectBootState(state: DirectBootState): DirectBootState =
     state.copy(
         schemaVersion = DirectBootState.CURRENT_SCHEMA_VERSION,
-        matrix = sanitizeDirectBootMatrix(state.matrix)
+        matrix = sanitizeDirectBootMatrix(state.matrix),
+        // Sorted and capped: [DirectBootState.at] reads them in order, and a
+        // corrupt mirror must not carry an unbounded list into Locked Boot.
+        upcoming = state.upcoming
+            .filter { it.atEpochMs > 0L }
+            .sortedBy { it.atEpochMs }
+            .take(DirectBootState.MAX_UPCOMING_STEPS)
+            .map { it.copy(matrix = sanitizeDirectBootMatrix(it.matrix)) }
     )
 
 /**
@@ -132,6 +186,9 @@ private fun sanitizeDirectBootMatrix(matrix: MatrixDto): MatrixDto = matrix.copy
     matrixBr = matrix.matrixBr.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
     matrixBg = matrix.matrixBg.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
     matrixBb = matrix.matrixBb.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 1f),
+    matrixOffsetR = matrix.matrixOffsetR.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
+    matrixOffsetG = matrix.matrixOffsetG.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
+    matrixOffsetB = matrix.matrixOffsetB.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
     // The mode is resolved against the engine's enum on the way out, which
     // already degrades an unknown name to none. Bounding the shape here keeps
     // a malformed mirror from carrying an arbitrary string as far as that.
@@ -139,7 +196,9 @@ private fun sanitizeDirectBootMatrix(matrix: MatrixDto): MatrixDto = matrix.copy
         name.isNotEmpty() &&
             name.length <= MAX_CORRECTION_MODE_NAME &&
             name.all { it in 'A'..'Z' || it == '_' }
-    }
+    },
+    blackPoint = safeLevels(matrix.blackPoint, matrix.whitePoint).first,
+    whitePoint = safeLevels(matrix.blackPoint, matrix.whitePoint).second
 )
 
 private const val MATRIX_COEFF_MIN = -4f

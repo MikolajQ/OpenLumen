@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.openlumen.engine.safeLevels
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStreamWriter
@@ -28,7 +29,10 @@ import kotlinx.serialization.json.intOrNull
 // cannot declare its own delegate for this name.
 internal val Context.dataStore by preferencesDataStore(name = "openlumen-prefs")
 
-internal const val MAX_IMPORT_FILE_BYTES = 64 * 1024
+// A backup with all 32 profile slots full is about 90 KB of indented JSON,
+// so 64 KB refused files the app wrote itself. 256 KB keeps a bound on a
+// picked file with room to spare.
+internal const val MAX_IMPORT_FILE_BYTES = 256 * 1024
 internal const val MAX_RECOVERY_CHARS = MAX_IMPORT_FILE_BYTES
 
 internal fun boundedRecoveryText(raw: String): String = raw.take(MAX_RECOVERY_CHARS)
@@ -161,7 +165,10 @@ class PreferencesStore(
                 secureRowsReleased = emptyList(),
                 // C287: which apps are gray here, and the Shizuku that keeps
                 // them gray, belong to this phone.
-                appSaturation = emptyMap()
+                appSaturation = emptyMap(),
+                // #19: the refresh hold costs this phone's battery, and
+                // another phone's screen may not have the same rates.
+                keepTopRefreshRate = false
             )
             val body = json.encodeToString(Preferences.serializer(), current)
             context.contentResolver.openOutputStream(uri, "wt").use { out ->
@@ -368,6 +375,8 @@ class PreferencesStore(
         presetNameOverrides = sanitizePresetNameOverrides(p.presetNameOverrides),
         transitionDurationMs = p.transitionDurationMs.coerceIn(0L, Preferences.TRANSITION_MAX_MS),
         contrast = p.contrast.finiteIn(Preferences.CONTRAST_MIN, Preferences.CONTRAST_MAX, default = 1.0f),
+        blackPoint = safeLevels(p.blackPoint, p.whitePoint).first,
+        whitePoint = safeLevels(p.blackPoint, p.whitePoint).second,
         savedProfiles = sanitizeProfiles(p.savedProfiles),
         automationToken = AutomationToken.sanitize(p.automationToken),
         // One entry per row the driver can hold. A hand-edited or corrupt blob
@@ -401,7 +410,10 @@ class PreferencesStore(
                         secureRowsReleased = current.secureRowsReleased,
                         // C287: another phone's list names apps this one may
                         // not have, and nothing here applied them.
-                        appSaturation = current.appSaturation
+                        appSaturation = current.appSaturation,
+                        // #19: a file from another phone never turns on a
+                        // battery cost here.
+                        keepTopRefreshRate = current.keepTopRefreshRate
                     ),
                     enabled = current.enabled
                 ),
@@ -447,10 +459,18 @@ class PreferencesStore(
         matrixGb = m.matrixGb.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
         matrixBr = m.matrixBr.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
         matrixBg = m.matrixBg.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
-        matrixBb = m.matrixBb.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 1f)
+        matrixBb = m.matrixBb.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 1f),
+        matrixOffsetR = m.matrixOffsetR.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
+        matrixOffsetG = m.matrixOffsetG.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
+        matrixOffsetB = m.matrixOffsetB.finiteIn(MATRIX_COEFF_MIN, MATRIX_COEFF_MAX, default = 0f),
+        blackPoint = safeLevels(m.blackPoint, m.whitePoint).first,
+        whitePoint = safeLevels(m.blackPoint, m.whitePoint).second
     )
 
-    private fun sanitizeSchedule(s: ScheduleDto): ScheduleDto = normalizeEqualFixedTimeSchedule(sanitizeDayFilterFields(sanitizeAutoLocationFields(s.copy(
+    private fun sanitizeSchedule(s: ScheduleDto): ScheduleDto =
+        sanitizeSchedulePresetFields(sanitizeScheduleValues(s), knownPresetKeys)
+
+    private fun sanitizeScheduleValues(s: ScheduleDto): ScheduleDto = normalizeEqualFixedTimeSchedule(sanitizeDayFilterFields(sanitizeAutoLocationFields(s.copy(
         startHour = s.startHour.coerceIn(0, 23),
         startMinute = s.startMinute.coerceIn(0, 59),
         endHour = s.endHour.coerceIn(0, 23),
@@ -508,7 +528,9 @@ class PreferencesStore(
         lightSensorLuxThreshold = s.lightSensorLuxThreshold.finiteIn(0f, 200f, default = 2f),
         favoritePresetKeys = PresetKeySanitizer.favorites(s.favoritePresetKeys, knownPresetKeys),
         transitionDurationMs = s.transitionDurationMs.coerceIn(0L, Preferences.TRANSITION_MAX_MS),
-        contrast = s.contrast.finiteIn(Preferences.CONTRAST_MIN, Preferences.CONTRAST_MAX, default = 1.0f)
+        contrast = s.contrast.finiteIn(Preferences.CONTRAST_MIN, Preferences.CONTRAST_MAX, default = 1.0f),
+        blackPoint = safeLevels(s.blackPoint, s.whitePoint).first,
+        whitePoint = safeLevels(s.blackPoint, s.whitePoint).second
     )
 
     private fun sanitizePresetUsage(usage: Map<String, Long>): Map<String, Long> =

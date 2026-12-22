@@ -71,6 +71,8 @@ interface OpenLumenScreenModel {
     fun setAmoledBlackClamp(enabled: Boolean): Job
     fun setGrayscale(enabled: Boolean): Job
     fun setContrast(value: Float): Job
+    /** Black and white points (#34), written as a pair through the shared safe range. */
+    fun setLevels(blackPoint: Float, whitePoint: Float): Job = Job()
     fun setCustomRgb(r: Float, g: Float, b: Float): Job
     fun setCustomKelvin(kelvin: Int): Job
     fun setGamma(r: Float, g: Float, b: Float): Job
@@ -96,6 +98,10 @@ interface OpenLumenScreenModel {
         selectSolar: Boolean
     ): Job = Job()
     fun setDayFilter(enabled: Boolean, kelvin: Int, dim: Float): Job = Job()
+    /** The day filter's preset, or null for its color temperature (#32). */
+    fun setDayPreset(key: String?): Job = Job()
+    /** The bedtime switch, time and preset in one write (#32). */
+    fun setBedtime(enabled: Boolean, hour: Int, minute: Int, presetKey: String?): Job = Job()
     fun reconcileExactAlarmPermission(): Job
     fun setLightSensor(enabled: Boolean, threshold: Float): Job
     fun setTransitionDuration(durationMs: Long): Job
@@ -167,6 +173,19 @@ interface OpenLumenScreenModel {
     /** C287: give one app its full color back and take it off the list. */
     fun removeAppSaturation(packageName: String): Job = Job()
 
+    /**
+     * #19: the screen's fastest rate and whether the refresh hold can run.
+     * Defaults to unknown, which hides the switch.
+     */
+    val refreshRate: StateFlow<RefreshRateUiState>
+        get() = NO_REFRESH_RATE
+
+    /** #19: read the display and the overlay permission again, for a screen coming back. */
+    fun readRefreshRate() = Unit
+
+    /** #19: ask Android to keep the screen at its fastest rate while the filter is on. */
+    fun setKeepTopRefreshRate(keep: Boolean): Job = Job()
+
     companion object {
         // Shared and permanently empty. `get() = MutableStateFlow(null)` handed
         // out a new flow on every read, so anything collecting one of these in
@@ -179,5 +198,6 @@ interface OpenLumenScreenModel {
         private val NO_SHIZUKU: StateFlow<ShizukuUiState> = MutableStateFlow(ShizukuUiState())
         private val NO_APP_SATURATION: StateFlow<AppSaturationUiState> =
             MutableStateFlow(AppSaturationUiState())
+        private val NO_REFRESH_RATE: StateFlow<RefreshRateUiState> = MutableStateFlow(RefreshRateUiState())
     }
 }

@@ -45,8 +45,12 @@ Description: |-
 
   * Named presets — Night, Amber, Red, Salmon, Sepia, Grayscale, Deep
     Sleep, and three color-vision-deficiency channel-remap presets
+  * Smart Dark preset, which turns light pages dark and keeps their colors
+    (SurfaceFlinger driver only)
   * Custom R/G/B picker with per-channel gamma sliders
   * Intensity and dim sliders, range-clamped on every read and write
+  * Black point and white point sliders, applied after contrast
+    (SurfaceFlinger driver only)
   * Fixed-time and solar (sunset/sunrise, NOAA algorithm) schedules with
     configurable offsets
   * "Until my next alarm" schedule mode driven by the system alarm clock

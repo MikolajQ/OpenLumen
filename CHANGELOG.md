@@ -4,6 +4,22 @@ All notable changes to OpenLumen are documented here.
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] (2026-12-07)
+
+### Added
+
+- After a restart, the lock screen follows the schedule until you unlock. The filter changes at your set times, or at sunrise and sunset, while the phone is still locked. Before, it kept whatever was on when the phone restarted. A solar schedule only remembers its next change, so nothing readable before the first unlock gives away where you are. Based on a patch by [MikolajQ](https://github.com/MikolajQ).
+- The day filter can show one of your presets instead of a color temperature, with the day dim on top.
+- A bedtime preset. Pick a time (11 PM by default) and a second preset takes over from then until the schedule window closes. It works with fixed-time and solar schedules, and the Schedule tab tells you when your time falls outside the window. Home and the Quick Settings tiles name the preset that's actually showing, the day preset included. A phone that restarts and stays locked overnight still switches at bedtime and again in the morning.
+- Black point and white point sliders on Home, under Contrast. Anything darker than the black point shows as black, anything brighter than the white point shows as white, and the range in between gets stretched across the screen. With the white point at 2%, a pixel that's 1% gray shows at half brightness. They need the root SurfaceFlinger driver, and Home says so on the others. Automation can set them with `SET_BLACK_POINT` and `SET_WHITE_POINT`.
+- A Smart Dark preset turns light pages dark and keeps their colors. White becomes black and black becomes white, while red stays red. It needs the SurfaceFlinger driver too. Its swatch on the Presets tab is black, and Home hides the blue and brightness readings while it's on, since both measure what white turns into.
+- `Keep the fastest refresh rate`, a new switch on the Driver tab. While the filter is on, it asks Android to hold the screen at its top rate. It needs display over other apps. Battery saver and your phone's own smooth display setting still win, and a screen that slows down by itself when nothing moves may keep doing that. Exports leave it out, since it belongs to this phone.
+
+### Fixed
+
+- On the root SurfaceFlinger driver, OpenLumen writes the filter again a moment after the screen turns on. Some ROMs (LineageOS 23.2 for one) drop the color transform when the screen goes off, and since OpenLumen still thought the filter was showing, nothing put it back.
+- A backup or preset pack with all 32 profile slots full imports again. Import stopped at 64 KB, and a full file is about 90 KB.
+
 ## [0.8.0] (2026-11-15)
 
 ### Breaking

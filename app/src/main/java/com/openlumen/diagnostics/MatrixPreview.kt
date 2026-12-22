@@ -89,13 +89,41 @@ object MatrixPreview {
         return (1f - luminance).coerceIn(0f, 1f)
     }
 
+    /**
+     * Whether the blue and brightness readouts describe this output. Both
+     * measure what white turns into, which is how much a tint takes away. A
+     * matrix with an offset of its own (Smart Dark, #34) flips light and dark
+     * instead: white turns black while blue stays blue, so the two would read
+     * "100% less blue" for a preset that keeps every color. Home leaves the
+     * lines out then. The black and white points add an offset too, but white
+     * still reads as white through them, so they don't count here.
+     */
+    fun readoutsApply(p: Preferences): Boolean = !matrixFor(p).hasMatrixOffset
+
+    /**
+     * A swatch for a preset or profile: what white shows as. For a tint the
+     * scalar r/g/b are that answer, and they stay the swatch. A matrix with an
+     * offset of its own sends white somewhere the scalars can't say (Smart
+     * Dark keeps them at 1 for the drivers that can't multiply, and sends
+     * white to black), so it goes through the whole transform.
+     */
+    fun swatchRgb(matrix: LumenMatrix): FloatArray =
+        if (matrix.hasMatrixOffset) transformedWhiteRgb(matrix) else floatArrayOf(matrix.r, matrix.g, matrix.b)
+
     private fun transformedWhiteRgb(matrix: LumenMatrix): FloatArray {
-        if (!matrix.hasColorMatrix) return matrix.scalarRgb()
+        // The black and white points come last on screen (#34), so they come
+        // last here too. At their defaults this hands the array back as is.
+        if (!matrix.hasColorMatrix) return matrix.applyLevels(matrix.scalarRgb())
         val m = matrix.surfaceRgbMatrix()
-        return floatArrayOf(
-            (m[0] + m[1] + m[2] + matrix.biasR).coerceIn(0f, 1f),
-            (m[3] + m[4] + m[5] + matrix.biasG).coerceIn(0f, 1f),
-            (m[6] + m[7] + m[8] + matrix.biasB).coerceIn(0f, 1f)
+        // The same offset column the compositor gets, so Smart Dark's +1
+        // counts here as it does on screen.
+        val offset = matrix.surfaceOffset()
+        return matrix.applyLevels(
+            floatArrayOf(
+                (m[0] + m[1] + m[2] + offset[0]).coerceIn(0f, 1f),
+                (m[3] + m[4] + m[5] + offset[1]).coerceIn(0f, 1f),
+                (m[6] + m[7] + m[8] + offset[2]).coerceIn(0f, 1f)
+            )
         )
     }
 

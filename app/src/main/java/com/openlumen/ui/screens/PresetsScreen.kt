@@ -3,6 +3,8 @@ package com.openlumen.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
@@ -69,10 +71,12 @@ import com.openlumen.engine.EngineCapability
 import com.openlumen.engine.unsupportedBy
 import com.openlumen.engine.Presets
 import com.openlumen.engine.LumenMatrix
+import com.openlumen.diagnostics.MatrixPreview
 import com.openlumen.engine.engines.SecureSettingsEngine
 import com.openlumen.prefs.effectiveMatrix
 import com.openlumen.service.driverTargets
 import com.openlumen.ui.components.nightLightClampFor
+import com.openlumen.presetDescriptionRes
 import com.openlumen.presetLabel
 import com.openlumen.prefs.MatrixDto
 import com.openlumen.prefs.NamedProfile
@@ -364,9 +368,10 @@ private fun PresetListPane(
                         modifier = Modifier
                             .size(28.dp)
                             .background(
-                                color = swatchOf(entry.matrix.r, entry.matrix.g, entry.matrix.b),
+                                color = swatchOf(entry.matrix),
                                 shape = RoundedCornerShape(6.dp)
                             )
+                            .swatchOutline(RoundedCornerShape(6.dp))
                     )
                     Spacer(Modifier.size(12.dp))
                     // Two lines: at twice the font size a 360dp phone has
@@ -465,9 +470,10 @@ private fun PresetListPane(
                             modifier = Modifier
                                 .size(28.dp)
                                 .background(
-                                    color = swatchOf(matrix.r, matrix.g, matrix.b),
+                                    color = swatchOf(matrix),
                                     shape = RoundedCornerShape(6.dp)
                                 )
+                                .swatchOutline(RoundedCornerShape(6.dp))
                         )
                         Spacer(Modifier.size(12.dp))
                         Text(
@@ -518,9 +524,10 @@ private fun PresetDetailPane(
                     .fillMaxWidth()
                     .height(120.dp)
                     .background(
-                        color = swatchOf(m.r, m.g, m.b),
+                        color = swatchOf(m),
                         shape = RoundedCornerShape(12.dp)
                     )
+                    .swatchOutline(RoundedCornerShape(12.dp))
             )
         }
 
@@ -618,7 +625,8 @@ private fun PresetDetailPane(
             }
         }
 
-        if (m.hasColorMatrix) {
+        val description = presetDescriptionRes(entry.key)
+        if (description != null || m.hasColorMatrix) {
             item {
                 Card(
                     shape = MaterialTheme.shapes.medium,
@@ -627,7 +635,7 @@ private fun PresetDetailPane(
                     )
                 ) {
                     Text(
-                        text = stringResource(R.string.preset_detail_cvd),
+                        text = stringResource(description ?: R.string.preset_detail_cvd),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -685,7 +693,9 @@ private fun approximationReason(
     stringResource(R.string.preset_capability_dim)
         .takeIf { EngineCapability.SUB_MINIMUM_DIM in missing },
     stringResource(R.string.preset_capability_gamma)
-        .takeIf { EngineCapability.PER_CHANNEL_GAMMA in missing }
+        .takeIf { EngineCapability.PER_CHANNEL_GAMMA in missing },
+    stringResource(R.string.preset_capability_offset)
+        .takeIf { EngineCapability.OFFSET in missing }
 ).joinToString(stringResource(R.string.preset_capability_separator))
 
 @Composable
@@ -709,9 +719,10 @@ private fun ProfileDetailPane(profile: NamedProfile) {
                     .fillMaxWidth()
                     .height(120.dp)
                     .background(
-                        color = swatchOf(matrix.r, matrix.g, matrix.b),
+                        color = swatchOf(matrix),
                         shape = RoundedCornerShape(12.dp)
                     )
+                    .swatchOutline(RoundedCornerShape(12.dp))
             )
         }
         item {
@@ -878,5 +889,15 @@ private fun PresetDetailEmpty() {
     }
 }
 
-private fun swatchOf(r: Float, g: Float, b: Float): Color =
-    Color(red = r.coerceIn(0f, 1f), green = g.coerceIn(0f, 1f), blue = b.coerceIn(0f, 1f), alpha = 1f)
+/**
+ * A thin outline round a swatch, so one that matches the page still shows:
+ * Smart Dark's black on the dark theme, Off's white on the light one.
+ */
+@Composable
+private fun Modifier.swatchOutline(shape: Shape): Modifier =
+    border(width = 1.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = shape)
+
+private fun swatchOf(matrix: LumenMatrix): Color {
+    val (r, g, b) = MatrixPreview.swatchRgb(matrix)
+    return Color(red = r.coerceIn(0f, 1f), green = g.coerceIn(0f, 1f), blue = b.coerceIn(0f, 1f), alpha = 1f)
+}

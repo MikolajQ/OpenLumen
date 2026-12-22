@@ -33,7 +33,9 @@ import com.openlumen.prefs.DirectBootStateStore
 import com.openlumen.prefs.Preferences
 import com.openlumen.prefs.PreferencesStore
 import com.openlumen.prefs.toggledFilterEnabled
+import com.openlumen.prefs.withBlackPoint
 import com.openlumen.prefs.withFilterEnabled
+import com.openlumen.prefs.withWhitePoint
 import com.openlumen.schedule.AmbientLightGate
 import com.openlumen.schedule.LightSensorAdapter
 import com.openlumen.schedule.ScheduleMode
@@ -42,10 +44,8 @@ import com.openlumen.schedule.isValidSolarLocation
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
@@ -101,8 +101,15 @@ class LumenService : LifecycleService() {
     private var foregroundIgnoredLogged = false
     private lateinit var lightSubscription: LightSensorSubscription
     private lateinit var widgetBridge: WidgetBridge
+    private lateinit var refreshRateHold: RefreshRateHold
     private lateinit var systemColorWatcher: SystemColorSettingsWatcher
-    @Volatile private var systemColorReassertJob: Job? = null
+    private val filterReassert by lazy {
+        FilterReassert(
+            scope = lifecycleScope,
+            activeEngine = { engineController.activeEngineKind() },
+            reassert = { engineController.reassertAfterSystemOverwrite() }
+        )
+    }
     @Volatile private var reportedSystemConflicts: Set<SystemColorConflict> = emptySet()
 
     /**
@@ -137,6 +144,7 @@ class LumenService : LifecycleService() {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     lightSubscription.invalidate()
+                    filterReassert.cancel()
                     lifecycleScope.launch {
                         latestPrefs.get()?.let { p ->
                             val active = applyIfShouldBeActive(p)
@@ -152,6 +160,10 @@ class LumenService : LifecycleService() {
                             updateNotification(p, active, force = true)
                         }
                     }
+                    // The apply above is dropped as a duplicate when the target
+                    // did not change while the screen was off, and that is the
+                    // usual case. Some screens come back without the transform.
+                    filterReassert.schedule(FilterReassert.SCREEN_ON_DELAYS_MS)
                 }
                 Intent.ACTION_USER_UNLOCKED -> {
                     DiagnosticsLog.log(
@@ -185,17 +197,14 @@ class LumenService : LifecycleService() {
         scheduleAlarms = ScheduleAlarmOrchestrator(
             context = this,
             logTag = tag,
-            // The progressive ramp needs a wake-up at each of its steps. Rather
-            // than a second alarm, or a ticker, the one alarm this class already
-            // owns fires at whichever comes first: the next schedule flip or the
-            // next step. Waking re-evaluates and reschedules, which is what the
-            // transition path already does.
+            // The progressive ramp needs a wake-up at each of its steps, and
+            // bedtime (#32) at its start. Rather than more alarms, or a ticker,
+            // the one alarm this class already owns fires at whichever comes
+            // first: the next schedule flip, bedtime or the next step. Waking
+            // re-evaluates and reschedules, which is what the transition path
+            // already does.
             nextTransitionProvider = { mode ->
-                val transition = com.openlumen.schedule.nextTransition(mode)
-                val step = latestPrefs.get()?.let { prefs ->
-                    nextProgressiveStep(prefs, mode, java.time.ZonedDateTime.now())
-                }
-                listOfNotNull(transition, step).minOrNull()
+                nextScheduleWake(latestPrefs.get(), mode, java.time.ZonedDateTime.now())
             }
         )
         lightSubscription = LightSensorSubscription(
@@ -228,6 +237,8 @@ class LumenService : LifecycleService() {
             }
         )
         widgetBridge = WidgetBridge(this, tag)
+        // #19: added from this context so the window lives and dies with the service.
+        refreshRateHold = RefreshRateHold(this, ::isUserUnlocked)
         systemColorWatcher = SystemColorSettingsWatcher(
             resolver = contentResolver,
             handler = Handler(Looper.getMainLooper()),
@@ -315,6 +326,9 @@ class LumenService : LifecycleService() {
                 }
             }
             ACTION_CHECK_OVERLAY -> lifecycleScope.launch {
+                // #19: the refresh hold needs the same permission, whatever
+                // the driver.
+                refreshRateHold.recheck()
                 // Auto's driver can change with no setting changing: a warm
                 // preset Night Light would clamp moves to the overlay once
                 // "display over other apps" is granted (C364). The controller
@@ -403,6 +417,23 @@ class LumenService : LifecycleService() {
                 val v = intent.getFloatExtra(EXTRA_VALUE, Float.NaN)
                 if (v.isFinite()) {
                     prefs.update { it.copy(dim = v.coerceIn(0f, 0.95f)) }
+                }
+            }
+            // #34. Same shape as dim: NaN is ignored, everything else lands on
+            // the nearest safe pair, so a script cannot push the stretch past
+            // 100x or invert the two points.
+            ACTION_SET_BLACK_POINT -> lifecycleScope.launch {
+                if (!isUserUnlocked()) return@launch
+                val v = intent.getFloatExtra(EXTRA_VALUE, Float.NaN)
+                if (v.isFinite()) {
+                    prefs.update { it.withBlackPoint(v) }
+                }
+            }
+            ACTION_SET_WHITE_POINT -> lifecycleScope.launch {
+                if (!isUserUnlocked()) return@launch
+                val v = intent.getFloatExtra(EXTRA_VALUE, Float.NaN)
+                if (v.isFinite()) {
+                    prefs.update { it.withWhitePoint(v) }
                 }
             }
         }
@@ -670,6 +701,9 @@ class LumenService : LifecycleService() {
     private suspend fun handlePreferenceEmission(p: Preferences) {
         latestPrefs.set(p)
         lightSubscription.update(p.enabled && p.lightSensorEnabled)
+        // #19: held whenever the filter is on, off hours included, so the
+        // screen does not change speed when the schedule flips.
+        refreshRateHold.setWanted(p.enabled && p.keepTopRefreshRate)
         // Nudge installed widget instances only when fields they actually
         // render have changed. A slider drag (intensity / dim / gamma /
         // contrast / schedule offsets) is invisible to both widgets and
@@ -729,6 +763,8 @@ class LumenService : LifecycleService() {
             prefs.update { it.copy(enabled = false) }
         } else {
             directBootMirror.markDisabled()
+            // A turn-off before the first unlock ends the mirrored steps too.
+            scheduleAlarms.cancelDirectBootRestore()
         }
         engineController.hardClearOutputs("turn off from $source", blunt = blunt)
         // After the clear, not before. The mirror above is written first on
@@ -755,20 +791,29 @@ class LumenService : LifecycleService() {
         reconcileExactAlarmPermission: Boolean = false
     ): Boolean {
         val mode = mapMode(p)
-        val scheduleActive = isActive(mode)
+        // One clock reading for the whole decision, so the window test, the
+        // bedtime test and the ramp cannot straddle a minute boundary.
+        val now = java.time.ZonedDateTime.now()
+        val scheduleActive = isActive(mode, now)
         val luxNow = lightSubscription.currentLuxOrNegative()
         val lightActive = ambientLightGate.update(
             enabled = p.lightSensorEnabled,
             thresholdLux = p.lightSensorLuxThreshold,
             lux = luxNow
         )
-        val phase = filterPhase(p, mode, scheduleActive, lightActive)
+        val phase = filterPhase(p, mode, scheduleActive, lightActive, now)
         val shouldBeActive = phase != FilterPhase.OFF
-        val matrix = phaseMatrix(p, phase)
-        // Day to evening and back is a schedule transition like off to on, so
-        // it fades; the gate alone would treat it as a slider move and jump.
+        val matrix = phaseMatrix(p, phase, now)
+        // Day to evening, evening to bedtime and back are schedule transitions
+        // like off to on, so they fade; the gate alone would treat them as a
+        // slider move and jump.
         val phaseChanged = filterPhaseTracker.changedTo(phase)
-        directBootMirror.mirror(p, active = shouldBeActive, matrix = matrix)
+        directBootMirror.mirror(
+            p,
+            active = shouldBeActive,
+            matrix = matrix,
+            upcoming = directBootSteps(p, mode, now)
+        )
         engineController.applyIfNeeded(shouldBeActive, matrix, p.transitionDurationMs, ramp = phaseChanged)
         // Always reschedule — the next transition time depends on the current mode and clock.
         if (reconcileExactAlarmPermission) {
@@ -801,15 +846,7 @@ class LumenService : LifecycleService() {
         val fresh = conflicts - reportedSystemConflicts - SystemColorConflict.NIGHT_LIGHT_SCHEDULED
         reportedSystemConflicts = conflicts
         if (fresh.isNotEmpty()) postSystemConflictNotification()
-        systemColorReassertJob?.cancel()
-        systemColorReassertJob = lifecycleScope.launch {
-            var waited = 0L
-            for (at in SystemColorSettingsWatcher.REASSERT_DELAYS_MS) {
-                delay(at - waited)
-                waited = at
-                engineController.reassertAfterSystemOverwrite()
-            }
-        }
+        filterReassert.schedule(SystemColorSettingsWatcher.REASSERT_DELAYS_MS)
     }
 
     /**
@@ -854,6 +891,8 @@ class LumenService : LifecycleService() {
     private fun ensurePreferencesObserved() {
         if (preferencesObserved || !isUserUnlocked()) return
         CrashLogger.install(this)
+        // From here the ordinary schedule alarm owns the flips.
+        scheduleAlarms.cancelDirectBootRestore()
         // Before anything reads the automation surface: preferences restored
         // from another device carry that device's token, and the contract
         // everywhere else is that the token never leaves the device it was
@@ -899,9 +938,24 @@ class LumenService : LifecycleService() {
         }
     }
 
+    /**
+     * Runs at Locked Boot and again at each mirrored schedule step, from the
+     * alarm set here, until the user unlocks. Each run puts on screen what the
+     * mirror says for this moment and arms the alarm for the step after it.
+     */
     private suspend fun restoreDirectBootState() {
-        if (isUserUnlocked()) return
-        val state = directBootMirror.readSnapshot()
+        if (isUserUnlocked()) {
+            scheduleAlarms.cancelDirectBootRestore()
+            return
+        }
+        val state = directBootMirror.readSnapshot().at(System.currentTimeMillis())
+        val nextStep = state.upcoming.firstOrNull()
+            ?.takeIf { state.enabled }
+        if (nextStep != null) {
+            scheduleAlarms.scheduleDirectBootRestore(nextStep.atEpochMs)
+        } else {
+            scheduleAlarms.cancelDirectBootRestore()
+        }
         if (!state.enabled || !state.active) {
             Log.d(tag, "Direct-boot state inactive; stopping service")
             clearAndStop()
@@ -944,7 +998,8 @@ class LumenService : LifecycleService() {
             screenStateReceiverRegistered = false
         }
         systemColorWatcher.unregister()
-        systemColorReassertJob?.cancel()
+        refreshRateHold.release()
+        filterReassert.cancel()
         inForeground = false
         running = false
         engineController.cancelJobs()
@@ -1052,6 +1107,8 @@ class LumenService : LifecycleService() {
         const val ACTION_RESTORE_PREVIOUS = "com.openlumen.action.RESTORE_PREVIOUS"
         const val ACTION_SET_INTENSITY = "com.openlumen.action.SET_INTENSITY"
         const val ACTION_SET_DIM = "com.openlumen.action.SET_DIM"
+        const val ACTION_SET_BLACK_POINT = "com.openlumen.action.SET_BLACK_POINT"
+        const val ACTION_SET_WHITE_POINT = "com.openlumen.action.SET_WHITE_POINT"
         const val ACTION_DIRECT_BOOT_RESTORE = "com.openlumen.action.DIRECT_BOOT_RESTORE"
 
         /**
