@@ -151,6 +151,14 @@ class LumenService : LifecycleService() {
     /** The notification is no longer this service's; a late status post must not replace it. */
     @Volatile private var notificationHandedOver = false
 
+    /**
+     * The notification's Turn off has written `enabled = false` and shows
+     * the off notification while the filter fades. An `enabled = true` seen
+     * after this is a turn-on that overtook the fade, and takes the
+     * notification back.
+     */
+    @Volatile private var turnOffWritten = false
+
     /** The settings the last apply ran with; see [settingsMovedPhase]. */
     private val lastAppliedPrefs = AtomicReference<Preferences?>(null)
 
@@ -751,6 +759,9 @@ class LumenService : LifecycleService() {
             val lastRun = withTimeoutOrNull(1_000L) { directBootState.flow.first() }
             if (lastRun?.active == false) engineController.assumeIdentityOnScreen()
         }
+        // Only a turn-on stored after the Turn off; an emission from before
+        // it that is still being handled says nothing about now.
+        if (turnOffWritten && turnedBackOn()) takeNotificationBack()
         val presetChanged = lastPresetKey.getAndSet(p.activePresetKey)
             .let { it != null && it != p.activePresetKey }
         engineController.ensureEngineFor(p)
@@ -872,14 +883,43 @@ class LumenService : LifecycleService() {
         stopSelf()
     }
 
+    /**
+     * Show the off notification as soon as the Turn off is tapped. The fade
+     * and the clear after it take as long as the fade setting (seconds), and
+     * a button that changes nothing for that long reads as a missed tap. It
+     * is posted over the foreground notification, so it stays ongoing until
+     * [stopAfterTurnOff] detaches it and posts it again.
+     */
+    private fun showOffNotificationNow() {
+        if (!inForeground) return
+        notificationHandedOver = true
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                ?.notify(NOTIFICATION_ID, FilterStatusNotification.buildOff(this))
+        }.onFailure { Log.w(tag, "early off notification failed: ${it.message}") }
+    }
+
+    /** A turn-on overtook the notification's Turn off: the status is the service's again. */
+    private fun takeNotificationBack() {
+        turnOffWritten = false
+        leaveOffNotification = false
+        if (!notificationHandedOver) return
+        notificationHandedOver = false
+        latestPrefs.get()?.takeIf { it.enabled }?.let {
+            updateNotification(it, lastNotificationActive.get() ?: true, force = true)
+        }
+    }
+
     private suspend fun turnOffImmediately(source: String, blunt: Boolean) {
         // Before the write: the preferences observer sees it too, and either
         // of the two may be the one that stops the service.
         leaveOffNotification = !blunt
+        if (!blunt) showOffNotificationNow()
         if (isUserUnlocked()) {
             val disabledPrefs = (latestPrefs.get() ?: Preferences()).copy(enabled = false)
             directBootMirror.mirror(disabledPrefs, active = false, matrix = LumenMatrix.IDENTITY)
             prefs.update { it.copy(enabled = false) }
+            if (!blunt) turnOffWritten = true
         } else {
             directBootMirror.markDisabled()
             // A turn-off before the first unlock ends the mirrored steps too.
@@ -891,7 +931,7 @@ class LumenService : LifecycleService() {
             engineController.fadeToIdentity(latestPrefs.get()?.fadeDurationMs ?: 0L)
             // Turned back on while it faded, as in clearAndStop.
             if (turnedBackOn()) {
-                leaveOffNotification = false
+                takeNotificationBack()
                 return
             }
         }
